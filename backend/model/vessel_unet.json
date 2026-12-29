@@ -1,0 +1,30 @@
+{
+  "features": [
+    16,
+    32,
+    64,
+    128
+  ],
+  "attention": true,
+  "threshold": 0.5,
+  "trained_on": "540 images (FIVES)",
+  "test_metrics": {
+    "dice": 0.8165,
+    "sensitivity": 0.8044,
+    "specificity": 0.9839,
+    "accuracy": 0.9688,
+    "auc": 0.9813,
+    "n_images": 200
+  },
+  "frangi_test_metrics": {
+    "dice": 0.2872,
+    "sensitivity": 0.1842,
+    "specificity": 0.9948,
+    "accuracy": 0.9178,
+    "auc": 0.8423,
+    "n_images": 200
+  },
+  "iters": 3000,
+  "crop": 256,
+  "input": "green+CLAHE+illumination-normalised, 512px canvas"
+}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDiagnosticReports, getReportById, deleteReport, getClinicalStats } from '../services/api';
 import ClinicalNavbar from '../components/ClinicalNavbar';
+import { saveResult } from '../services/scanSession';
 import './Pages.css';
 
 function History() {
@@ -17,22 +18,29 @@ function History() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTier, setFilterTier] = useState('ALL');
   const [actionLoadingId, setActionLoadingId] = useState(null);
+  // Demo records (sample photos, demo profiles, seeded examples) are hidden
+  // and never counted in the statistics unless asked for.
+  const [showDemo, setShowDemo] = useState(false);
+  const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData(searchTerm, showDemo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showDemo]);
 
-  const loadData = async (query = '') => {
+  const loadData = async (query = '', includeDemo = showDemo) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [reportsData, statsData] = await Promise.all([
-        getDiagnosticReports(query),
-        getClinicalStats(),
+        getDiagnosticReports(query, includeDemo),
+        getClinicalStats(false),
       ]);
       setReports(reportsData.reports || []);
       setStats(statsData || {});
     } catch (err) {
       console.error('Failed to load clinical registry from database:', err);
+      setLoadError('Could not load records: the OcuScan server is not reachable.');
     } finally {
       setLoading(false);
     }
@@ -40,14 +48,14 @@ function History() {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    loadData(searchTerm);
+    loadData(searchTerm, showDemo);
   };
 
   const handleOpenDossier = async (reportId) => {
     setActionLoadingId(reportId);
     try {
       const fullReport = await getReportById(reportId);
-      window.ocuScanResults = fullReport;
+      await saveResult(fullReport);
       navigate('/results');
     } catch (err) {
       console.error('Failed to fetch full report:', err);
@@ -63,7 +71,7 @@ function History() {
     try {
       await deleteReport(reportId);
       setReports((prev) => prev.filter((r) => r.id !== reportId));
-      const newStats = await getClinicalStats();
+      const newStats = await getClinicalStats(false);
       setStats(newStats);
     } catch (err) {
       console.error('Delete failed:', err);
@@ -89,11 +97,11 @@ function History() {
           <div className="registry-header-row">
             <div>
               <div className="hero-pill" style={{ display: 'inline-flex', marginBottom: '8px' }}>
-                <span>●</span> SQLite Clinical Registry Active
+                <span>●</span> Local research database (SQLite)
               </div>
               <h1 className="section-title">Patient Screening Archive</h1>
               <p className="section-subtitle">
-                Centralized ophthalmic triage records, AI risk stratifications, and diagnostic dossiers.
+                Saved screening reports from this workstation. Research use only.
               </p>
             </div>
             <div>
@@ -108,22 +116,24 @@ function History() {
             <div className="kpi-card">
               <span className="kpi-label">Total Screenings</span>
               <span className="kpi-value">{stats.total_screenings || 0}</span>
-              <span className="kpi-sub">Archived patient records</span>
+              <span className="kpi-sub">
+                {stats.demo_records ? `Excludes ${stats.demo_records} demo record${stats.demo_records === 1 ? '' : 's'}` : 'Real scans only (no demo records)'}
+              </span>
             </div>
             <div className="kpi-card danger">
               <span className="kpi-label">Priority Attention</span>
               <span className="kpi-value">{stats.high_priority_cases || 0}</span>
-              <span className="kpi-sub">Urgent ophthalmic / CVD referral</span>
+              <span className="kpi-sub">Critical or high-priority triage</span>
             </div>
             <div className="kpi-card warning">
               <span className="kpi-label">Diabetic Retinopathy</span>
               <span className="kpi-value">{stats.dr_positive_cases || 0}</span>
-              <span className="kpi-sub">ETDRS Grade 1–4 detected</span>
+              <span className="kpi-sub">ICDR grade 1–4 detected</span>
             </div>
             <div className="kpi-card info">
               <span className="kpi-label">Glaucoma Suspects</span>
               <span className="kpi-value">{stats.glaucoma_suspects || 0}</span>
-              <span className="kpi-sub">CDR ≥ 0.50 or ISNT violation</span>
+              <span className="kpi-sub">Flagged "glaucoma suspect" in the report</span>
             </div>
           </div>
 
@@ -146,7 +156,7 @@ function History() {
                   className="search-clear-btn"
                   onClick={() => {
                     setSearchTerm('');
-                    loadData('');
+                    loadData('', showDemo);
                   }}
                 >
                   Clear
@@ -179,6 +189,10 @@ function History() {
               >
                 Routine
               </button>
+              <label className="filter-pill" style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', cursor: 'pointer' }}>
+                <input type="checkbox" checked={showDemo} onChange={(e) => setShowDemo(e.target.checked)} />
+                Show demo records
+              </label>
             </div>
           </div>
 
@@ -186,7 +200,12 @@ function History() {
           {loading ? (
             <div className="loading-registry">
               <div className="pulse-dot" style={{ width: '16px', height: '16px' }}></div>
-              <p>Loading clinical archive from SQLite database...</p>
+              <p>Loading records...</p>
+            </div>
+          ) : loadError ? (
+            <div className="empty-registry" role="alert">
+              <h3>{loadError}</h3>
+              <p>Start the backend, then reload this page.</p>
             </div>
           ) : filteredReports.length === 0 ? (
             <div className="empty-registry">
@@ -207,7 +226,7 @@ function History() {
                     <th>Demographics</th>
                     <th>Triage Urgency</th>
                     <th>Diabetic Retinopathy</th>
-                    <th>Glaucoma CDR</th>
+                    <th>Glaucoma</th>
                     <th>Cardio / Renal Risk</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -217,6 +236,9 @@ function History() {
                     <tr key={r.id} onClick={() => handleOpenDossier(r.id)} className="clickable-row">
                       <td>
                         <strong className="table-patient-id">{r.patient_id}</strong>
+                        {r.is_demo && (
+                          <span className="triage-badge-pill MODERATE" style={{ marginLeft: '6px' }} title="Demo record: not counted in the statistics">DEMO</span>
+                        )}
                       </td>
                       <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
                         {r.timestamp}
@@ -231,22 +253,19 @@ function History() {
                       </td>
                       <td>
                         <span className={`grade-tag grade-${r.dr_grade !== undefined ? r.dr_grade : 0}`}>
-                          Grade {r.dr_grade}: {r.dr_stage_name || 'Normal'}
+                          {r.dr_grade == null ? 'Not gradable' : `Grade ${r.dr_grade}: ${r.dr_stage_name || ''}`}
                         </span>
                       </td>
                       <td>
-                        <strong>{r.glaucoma_cdr ?? '—'}</strong>
-                        <span style={{ fontSize: '11px', color: 'var(--text-dim)', marginLeft: '4px' }}>
-                          ({r.glaucoma_cdr == null ? 'Not measured' : r.glaucoma_cdr >= 0.5 ? 'Elevated' : 'Normal'})
-                        </span>
+                        <span style={{ fontSize: '13px' }}>{r.glaucoma_category || 'Not assessed'}</span>
                       </td>
                       <td>
-                        <span style={{ color: r.heart_risk_score > 60 ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
-                          {r.heart_risk_score ? `${Math.round(r.heart_risk_score)}% CVD` : '--'}
+                        <span style={{ color: r.heart_risk_label === 'HIGH' ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
+                          {r.heart_risk_score != null ? `${Math.round(r.heart_risk_score)}/100` : '--'}
                         </span>
                         {' • '}
-                        <span style={{ color: r.kidney_risk_score > 60 ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
-                          {r.kidney_risk_score ? `${Math.round(r.kidney_risk_score)}% Renal` : '--'}
+                        <span style={{ color: r.kidney_risk_label === 'HIGH' ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
+                          {r.kidney_risk_score != null ? `${Math.round(r.kidney_risk_score)}/100` : '--'}
                         </span>
                       </td>
                       <td style={{ textAlign: 'right' }}>
@@ -258,7 +277,7 @@ function History() {
                             handleOpenDossier(r.id);
                           }}
                         >
-                          {actionLoadingId === r.id ? 'Loading...' : 'Open Dossier →'}
+                          {actionLoadingId === r.id ? 'Loading...' : 'Open report →'}
                         </button>
                         <button
                           className="btn-table-delete"

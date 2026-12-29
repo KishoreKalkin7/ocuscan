@@ -1,17 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { runPredictPipeline } from '../services/api';
+import { getAnalysisStatus, startAnalysis } from '../services/api';
+import {
+  clearJob, eyesReady, isDemoScan, loadEyes, loadForm, loadJob, saveJob, saveResult,
+} from '../services/scanSession';
 import ClinicalNavbar from '../components/ClinicalNavbar';
 import './Pages.css';
 
-const STEPS = [
-  'Image quality checks & contrast enhancement',
-  'Segmenting retinal vessels',
-  'Optic disc & cup detection (CDR & ISNT rule)',
-  'Lesion detection (microaneurysms, haemorrhages, exudates)',
-  'Vessel tortuosity & fractal dimension',
-  'Risk model & clinical grading',
-];
+// Shown until the server's first status arrives; after that every step's
+// status comes from the server (GET /analyses/{id}), not from a timer.
+const INITIAL_STEPS = [
+  'Image quality checks (both eyes)',
+  'Left eye: vessels, optic disc, lesions, measurements',
+  'Right eye: vessels, optic disc, lesions, measurements',
+  'Risk-factor score and AI heatmaps',
+  'Combining both eyes and saving the report',
+].map((label) => ({ label, status: 'pending' }));
+
+const POLL_MS = 600;
+const MAX_POLL_FAILURES = 5;
 
 /**
  * Turn an API failure into a message a clinician can act on.
@@ -20,6 +27,20 @@ const STEPS = [
 function describeError(error) {
   const status = error?.response?.status;
   const serverMessage = error?.response?.data?.error;
+  if (status === 503) {
+    return {
+      title: 'Server busy',
+      message: serverMessage || 'Too many scans are running.',
+      hint: 'No result has been produced. Wait a moment and try again.',
+    };
+  }
+  if (status === 404) {
+    return {
+      title: 'Analysis lost',
+      message: 'The server no longer has this analysis (it may have restarted).',
+      hint: 'No result has been produced. Try again.',
+    };
+  }
   if (status === 422) {
     return {
       title: 'Image rejected',
@@ -48,75 +69,118 @@ function describeError(error) {
   };
 }
 
+function buildFormData(eyes, form) {
+  const formData = new FormData();
+  formData.append('left_eye', eyes.left.file);
+  formData.append('right_eye', eyes.right.file);
+  formData.append('age', form.age);
+  formData.append('gender', form.gender);
+  formData.append('smoking', form.smoking);
+  formData.append('alcohol', form.alcohol);
+  formData.append('family_history', form.family_history);
+  formData.append('diabetes', form.diabetes);
+  formData.append('diabetes_type', form.diabetes ? (form.diabetes_type || 'unknown') : 'unknown');
+  formData.append('is_demo', isDemoScan(eyes, form));
+  if (form.patientId) formData.append('patient_id', form.patientId);
+  if (form.height) formData.append('height', form.height);
+  if (form.weight) formData.append('weight', form.weight);
+  if (form.blood_pressure) formData.append('blood_pressure', form.blood_pressure);
+  return formData;
+}
+
 function Analysing() {
   const navigate = useNavigate();
-  const [stepIndex, setStepIndex] = useState(0);
+  const [steps, setSteps] = useState(INITIAL_STEPS);
+  const [detail, setDetail] = useState(null);
+  const [progress, setProgress] = useState(0);
+  const [queuePosition, setQueuePosition] = useState(null);
   const [failure, setFailure] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const timer = useRef(null);
 
   useEffect(() => {
-    const form = window.ocuScanFormData;
-    const left = window.leftEyeFile;
-    const right = window.rightEyeFile;
-
-    // Opening this page directly (or after a refresh) used to quietly run
-    // the bundled DR sample images. Send the user back to choose images.
-    if (!form || !left || !right) {
-      navigate('/capture', { replace: true });
-      return undefined;
-    }
-
     let cancelled = false;
+    let pollTimer = null;
+    let pollFailures = 0;
     setFailure(null);
-    setStepIndex(0);
 
-    // Progress indicator only: steps advance on a timer while the single
-    // backend request runs; they are not individual server events.
-    timer.current = setInterval(() => {
-      setStepIndex((i) => Math.min(i + 1, STEPS.length - 1));
-    }, 700);
+    const fail = async (error) => {
+      if (cancelled) return;
+      await clearJob();
+      console.error('Diagnostic pipeline failed:', error);
+      setFailure(describeError(error));
+    };
 
-    const formData = new FormData();
-    formData.append('left_eye', left);
-    formData.append('right_eye', right);
-    formData.append('age', form.age);
-    formData.append('gender', form.gender);
-    formData.append('smoking', form.smoking);
-    formData.append('alcohol', form.alcohol);
-    formData.append('family_history', form.family_history);
-    formData.append('diabetes', form.diabetes);
-    formData.append('diabetes_type', form.diabetes ? (form.diabetes_type || 'unknown') : 'unknown');
-    if (form.patientId) formData.append('patient_id', form.patientId);
-    if (form.height) formData.append('height', form.height);
-    if (form.weight) formData.append('weight', form.weight);
-    if (form.blood_pressure) formData.append('blood_pressure', form.blood_pressure);
+    const poll = async (jobId) => {
+      if (cancelled) return;
+      let st;
+      try {
+        st = await getAnalysisStatus(jobId);
+        pollFailures = 0;
+      } catch (error) {
+        if (cancelled) return;
+        // A 404 means the job is gone; brief network blips are retried.
+        if (error?.response?.status === 404 || ++pollFailures >= MAX_POLL_FAILURES) {
+          await fail(error);
+        } else {
+          pollTimer = setTimeout(() => poll(jobId), POLL_MS);
+        }
+        return;
+      }
+      if (cancelled) return;
+      setSteps(st.steps);
+      setDetail(st.detail);
+      setProgress(st.progress);
+      setQueuePosition(st.queue_position);
+      if (st.status === 'done') {
+        await saveResult(st.result);
+        await clearJob();
+        if (!cancelled) navigate('/results');
+      } else if (st.status === 'failed') {
+        await fail({ response: { status: st.error?.status || 500, data: { error: st.error?.message } } });
+      } else {
+        pollTimer = setTimeout(() => poll(jobId), POLL_MS);
+      }
+    };
+
+    const run = async () => {
+      const [eyes, form, job] = await Promise.all([loadEyes(), loadForm(), loadJob()]);
+      if (cancelled) return;
+      // Only images that passed the quality check, with a completed form,
+      // can be analysed. Opening this page any other way goes back.
+      if (!eyesReady(eyes) || !form) {
+        navigate('/capture', { replace: true });
+        return;
+      }
+      if (job?.id) {
+        poll(job.id); // page was refreshed while the server was working
+        return;
+      }
+      setSteps(INITIAL_STEPS);
+      setProgress(0);
+      try {
+        const { job_id: jobId } = await startAnalysis(buildFormData(eyes, form));
+        await saveJob({ id: jobId, started: Date.now() });
+        poll(jobId);
+      } catch (error) {
+        await fail(error);
+      }
+    };
 
     // Deferred by one tick: React StrictMode mounts effects twice in
     // development, and the first (immediately cleaned-up) run must not send
     // a request, or every scan is analysed and saved twice.
-    const start = setTimeout(() => runPredictPipeline(formData)
-      .then((resultData) => {
-        if (cancelled) return;
-        clearInterval(timer.current);
-        setStepIndex(STEPS.length);
-        window.ocuScanResults = resultData;
-        setTimeout(() => navigate('/results'), 400);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        clearInterval(timer.current);
-        console.error('Diagnostic pipeline failed:', error);
-        window.ocuScanResults = null;
-        setFailure(describeError(error));
-      }), 0);
-
+    const start = setTimeout(run, 0);
     return () => {
       cancelled = true;
       clearTimeout(start);
-      clearInterval(timer.current);
+      clearTimeout(pollTimer);
     };
   }, [navigate, attempt]);
+
+  const retry = async () => {
+    await clearJob();
+    setAttempt((a) => a + 1);
+  };
 
   if (failure) {
     return (
@@ -133,7 +197,7 @@ function Analysing() {
               <button type="button" className="btn-outline-glass" onClick={() => navigate('/capture')}>
                 Back to scans
               </button>
-              <button type="button" className="btn-primary-glow" onClick={() => setAttempt((a) => a + 1)}>
+              <button type="button" className="btn-primary-glow" onClick={retry}>
                 <span>Try again</span>
               </button>
             </div>
@@ -158,24 +222,32 @@ function Analysing() {
           <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '26px', fontWeight: '800', marginBottom: '8px' }}>
             Retinal analysis in progress
           </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '15px', marginBottom: '32px' }}>
-            Running segmentation, lesion detection and grading...
+          <p style={{ color: 'var(--text-muted)', fontSize: '15px', marginBottom: '16px' }} aria-live="polite">
+            {queuePosition ? `Waiting for a free analysis slot (position ${queuePosition} in the queue)...`
+              : detail || 'Running segmentation, lesion detection and grading...'}
           </p>
+          <div
+            role="progressbar"
+            aria-label="Analysis progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            style={{ height: '6px', background: 'var(--border-subtle)', borderRadius: '3px', margin: '0 auto 24px', maxWidth: '420px', overflow: 'hidden' }}
+          >
+            <div style={{ width: `${Math.round(progress * 100)}%`, height: '100%', background: 'var(--cyan-primary)', transition: 'width 0.4s' }} />
+          </div>
 
           <div className="telemetry-card">
-            {STEPS.map((text, index) => {
-              const status = index < stepIndex ? 'done' : index === stepIndex ? 'running' : 'pending';
-              return (
-                <div key={text} className="telemetry-item">
-                  <div className={`telemetry-icon ${status}`}>
-                    {status === 'done' ? '✓' : status === 'running' ? '⟳' : '○'}
-                  </div>
-                  <span style={{ color: status === 'done' ? 'var(--text-main)' : status === 'running' ? 'var(--cyan-primary)' : 'var(--text-dim)', fontWeight: status === 'running' ? '600' : '400' }}>
-                    {text}
-                  </span>
+            {steps.map(({ label, status }) => (
+              <div key={label} className="telemetry-item" data-status={status}>
+                <div className={`telemetry-icon ${status}`}>
+                  {status === 'done' ? '✓' : status === 'running' ? '⟳' : status === 'failed' ? '✗' : '○'}
                 </div>
-              );
-            })}
+                <span style={{ color: status === 'done' ? 'var(--text-main)' : status === 'running' ? 'var(--cyan-primary)' : 'var(--text-dim)', fontWeight: status === 'running' ? '600' : '400' }}>
+                  {label}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

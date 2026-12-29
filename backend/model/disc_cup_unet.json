@@ -1,0 +1,38 @@
+{
+  "type": "disc_cup_roi_unet",
+  "features": [
+    16,
+    32,
+    64,
+    128
+  ],
+  "attention": true,
+  "input_size": 256,
+  "roi_scale": 2.5,
+  "threshold": 0.5,
+  "trained_on": "PAPILA, 390 images (195 patients)",
+  "test_metrics": {
+    "n_images": 98,
+    "disc_found_rate": 0.6122,
+    "cdr_measurable_rate": 0.6122,
+    "disc_dice": 0.9545,
+    "cup_dice": 0.7794,
+    "vcdr_mae_vs_expert1": 0.0562,
+    "vcdr_mae_vs_expert2": 0.0534,
+    "inter_expert_vcdr_mae": 0.0374
+  },
+  "classical_test_metrics": {
+    "n_images": 98,
+    "disc_found_rate": 0.5816,
+    "cdr_measurable_rate": 0.5816,
+    "disc_dice": 0.8143,
+    "cup_dice": 0.4214,
+    "vcdr_mae_vs_expert1": 0.2518,
+    "vcdr_mae_vs_expert2": 0.2507,
+    "inter_expert_vcdr_mae": 0.0374
+  },
+  "dataset_fov_deg": 30.0,
+  "iters": 1500,
+  "vcdr_refer": 0.5,
+  "vcdr_borderline": 0.45
+}

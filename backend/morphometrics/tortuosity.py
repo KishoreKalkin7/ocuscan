@@ -93,6 +93,7 @@ class TortuosityAnalyzer:
             score = round(min(10.0, 8.8 + (mean_arc_chord - 1.30) * 10), 2)
 
         return {
+            "measurable": True,
             "mean_arc_to_chord_ratio": round(mean_arc_chord, 4),
             "max_arc_to_chord_ratio": round(max_arc_chord, 4),
             "mean_integral_curvature": round(mean_curvature, 4),
@@ -195,13 +196,16 @@ class TortuosityAnalyzer:
         return float(np.sum(curvature))
 
     def _empty_result(self) -> Dict[str, Any]:
+        # No vessel segments long enough to measure: report that, rather
+        # than a perfectly straight "Normal" 1.0 that looks like a result.
         return {
-            "mean_arc_to_chord_ratio": 1.0,
-            "max_arc_to_chord_ratio": 1.0,
-            "mean_integral_curvature": 0.0,
-            "mean_distance_factor": 0.0,
-            "tortuosity_severity": "Normal",
-            "tortuosity_score": 0.0,
+            "measurable": False,
+            "mean_arc_to_chord_ratio": None,
+            "max_arc_to_chord_ratio": None,
+            "mean_integral_curvature": None,
+            "mean_distance_factor": None,
+            "tortuosity_severity": "Not measurable",
+            "tortuosity_score": None,
             "analyzed_segments_count": 0,
             "segment_details": []
         }

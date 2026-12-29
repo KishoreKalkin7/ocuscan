@@ -10,6 +10,23 @@ import cv2
 import numpy as np
 from PIL import Image
 import io
+import os
+
+MEAN_DISC_DIAMETER_MM = 1.8   # typical optic disc diameter
+UM_PER_DEGREE = 288.0         # retinal distance per degree of visual angle
+
+
+def camera_fov_degrees() -> float:
+    """Camera field of view in degrees (OCUSCAN_CAMERA_FOV_DEG, default 45)."""
+    try:
+        return float(os.environ.get("OCUSCAN_CAMERA_FOV_DEG", "45"))
+    except ValueError:
+        return 45.0
+
+
+def expected_disc_fraction() -> float:
+    """Typical disc diameter as a fraction of the FOV diameter (about 1/7 at 45 degrees, 1/4.8 at 30)."""
+    return MEAN_DISC_DIAMETER_MM * 1000.0 / (camera_fov_degrees() * UM_PER_DEGREE)
 
 
 class RetinalPreprocessor:
@@ -119,7 +136,7 @@ class RetinalPreprocessor:
         in robust standard deviations). Low prominence = disc not visible.
         """
         geo = RetinalPreprocessor.fov_geometry(fov_mask)
-        dd = geo["diameter"] / 7.0
+        dd = geo["diameter"] * expected_disc_fraction()
         # Red and green both peak at the disc; blue is mostly noise.
         lum = (0.5 * image_bgr[:, :, 2].astype(np.float32) +
                0.5 * image_bgr[:, :, 1].astype(np.float32))
@@ -134,14 +151,30 @@ class RetinalPreprocessor:
         sigma = max(dd / 4.0, 1.0)
         blurred = cv2.GaussianBlur(lum_f, (0, 0), sigma)
         blurred[inner == 0] = blurred[inner > 0].min()
-        _, _, _, max_loc = cv2.minMaxLoc(blurred)
         vals = blurred[inner > 0]
         med = float(np.median(vals))
         mad = float(np.median(np.abs(vals - med))) + 1e-6
-        prominence = (float(blurred[max_loc[1], max_loc[0]]) - med) / (1.4826 * mad)
-        return {"center": (int(max_loc[0]), int(max_loc[1])),
+        # Up to 3 candidate bright spots, at least 1.5 disc diameters apart:
+        # a lens reflex or bright lesion can outshine the disc, so a trained
+        # disc model can check each candidate.
+        work = blurred.copy()
+        floor = float(work.min())
+        cands = []
+        for _ in range(3):
+            _, peak, _, loc = cv2.minMaxLoc(work)
+            if peak <= floor:
+                break
+            cands.append({"center": (int(loc[0]), int(loc[1])),
+                          "prominence": float((peak - med) / (1.4826 * mad)),
+                          "brightness_ratio": float(peak / max(med, 1.0))})
+            cv2.circle(work, (int(loc[0]), int(loc[1])), int(1.5 * dd), floor, -1)
+        best = cands[0] if cands else {"center": (int(geo["cx"]), int(geo["cy"])), "prominence": 0.0,
+                                       "brightness_ratio": 1.0}
+        return {"center": best["center"],
                 "expected_diameter": float(dd),
-                "prominence": float(prominence)}
+                "prominence": best["prominence"],
+                "brightness_ratio": best["brightness_ratio"],
+                "candidates": cands}
 
     @staticmethod
     def locate_fovea(image_bgr: np.ndarray, fov_mask: np.ndarray,

@@ -4,5 +4,9 @@
   "heart_auc": 0.9071,
   "kidney_auc": 0.8655,
   "train_epochs": 20,
-  "description": "OcuScan dual-head retinal risk model"
+  "description": "OcuScan dual-head retinal risk model",
+  "metadata_inputs": ["age / 100", "sex (male = 1, female = 0)"],
+  "preprocessing": "RGB, CLAHE on L channel (clip 2.0, 8x8), resize to img_size, ImageNet mean/std",
+  "metrics_verified": false,
+  "metrics_note": "heart_auc and kidney_auc were reported with the weights. The training data, label definitions and evaluation split are not in this repository, so they have not been reproduced. Use tools/evaluate_model.py on a labelled dataset to measure them."
 }

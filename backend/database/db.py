@@ -4,18 +4,35 @@ import os
 from datetime import datetime
 
 DB_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_FILE = os.path.join(DB_DIR, "ocuscan.db")
+DB_FILE = os.environ.get("OCUSCAN_DB_PATH") or os.path.join(DB_DIR, "ocuscan.db")
+
+# Marker in the explanation text of the seeded demo records (used to flag
+# databases created before the is_demo column existed).
+DEMO_MARKER = "Demo record."
 
 
 def get_db_connection():
-    """Establish and return an SQLite connection with Row factory."""
-    conn = sqlite3.connect(DB_FILE)
+    """Establish and return an SQLite connection with Row factory.
+
+    Each request opens its own connection; WAL mode and a busy timeout let
+    concurrent scan workers write while other requests read.
+    """
+    conn = sqlite3.connect(DB_FILE, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
+def _demo_seeding_enabled() -> bool:
+    return os.environ.get("OCUSCAN_SEED_DEMO", "0").lower() in ("1", "true", "yes")
+
+
 def init_db():
-    """Create clinical tables if they don't already exist and seed initial demo data."""
+    """Create the reports table if needed.
+
+    Demo records are only added when OCUSCAN_SEED_DEMO=1, and are always
+    flagged is_demo so they never count in the screening statistics.
+    """
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -54,14 +71,22 @@ def init_db():
         total_lesions INTEGER,
         fractal_dimension REAL,
         mean_tortuosity REAL,
-        full_report_json TEXT NOT NULL
+        full_report_json TEXT NOT NULL,
+        is_demo INTEGER NOT NULL DEFAULT 0
     );
     """)
 
-    # Check if empty, and seed sample cases so the doctor/clinician has clinical history immediately
+    # Migrate databases created before demo flagging: add the column and flag
+    # the old seeded demo records and any scan of the bundled sample photos.
+    cols = {r["name"] for r in cursor.execute("PRAGMA table_info(diagnostic_reports)")}
+    if "is_demo" not in cols:
+        cursor.execute("ALTER TABLE diagnostic_reports ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0")
+        cursor.execute("UPDATE diagnostic_reports SET is_demo = 1 WHERE full_report_json LIKE ?",
+                       (f"%{DEMO_MARKER}%",))
+
     cursor.execute("SELECT COUNT(*) AS cnt FROM diagnostic_reports")
     row = cursor.fetchone()
-    if row["cnt"] == 0:
+    if row["cnt"] == 0 and _demo_seeding_enabled():
         seed_demo_cases(cursor)
 
     conn.commit()
@@ -105,7 +130,7 @@ def seed_demo_cases(cursor):
             "total_lesions": 14,
             "fractal_dimension": 1.372,
             "mean_tortuosity": 1.134,
-            "summary": "Moderate NPDR with arteriolar narrowing and elevated 10-year CVD stress."
+            "summary": "Moderate NPDR with a high cardiovascular risk-factor burden."
         },
         {
             "patient_id": "OCU-2026-7203",
@@ -169,7 +194,7 @@ def seed_demo_cases(cursor):
             "htn_avr": 0.49,
             "htn_urgency": "Prompt (24-48 hours)",
             "heart_risk_score": 88.7,
-            "heart_risk_label": "CRITICAL",
+            "heart_risk_label": "HIGH",
             "kidney_risk_score": 79.1,
             "kidney_risk_label": "HIGH",
             "total_lesions": 38,
@@ -191,12 +216,14 @@ def seed_demo_cases(cursor):
                 "heart_risk": {
                     "score": case["heart_risk_score"],
                     "label": case["heart_risk_label"],
-                    "explanation": f"Calculated 10-year microvascular stress index based on caliber variation and EHR covariates."
+                    "score_type": "risk_factor_burden",
+                    "explanation": "Demo record. Risk-factor burden index (rule-based count of recorded risk factors); not a 10-year risk."
                 },
                 "kidney_risk": {
                     "score": case["kidney_risk_score"],
                     "label": case["kidney_risk_label"],
-                    "explanation": f"Microvascular rarefaction assessment correlates with renal filtration benchmark."
+                    "score_type": "risk_factor_burden",
+                    "explanation": "Demo record. Risk-factor burden index (rule-based count of recorded risk factors)."
                 }
             },
             "ophthalmic_diagnoses": {
@@ -204,7 +231,7 @@ def seed_demo_cases(cursor):
                     "dr_grade": case["dr_grade"],
                     "dr_stage_name": case["dr_stage_name"],
                     "clinical_urgency": case["dr_urgency"],
-                    "recommendation": "Specialist referral and monitoring according to ETDRS protocol.",
+                    "recommendation": "Demo record (not a real patient).",
                     "icd10_code": f"E11.3{case['dr_grade']}"
                 },
                 "glaucoma": {
@@ -277,7 +304,8 @@ def seed_demo_cases(cursor):
                 "diabetes": bool(case["diabetes"]),
                 "height": case["height"],
                 "weight": case["weight"],
-                "blood_pressure": case["blood_pressure"]
+                "blood_pressure": case["blood_pressure"],
+                "is_demo": True
             }
         }
 
@@ -289,7 +317,7 @@ def seed_demo_cases(cursor):
             glaucoma_category, glaucoma_cdr, glaucoma_vcdr, glaucoma_isnt_compliant, glaucoma_urgency,
             htn_grade, htn_stage_name, htn_avr, htn_urgency,
             heart_risk_score, heart_risk_label, kidney_risk_score, kidney_risk_label,
-            total_lesions, fractal_dimension, mean_tortuosity, full_report_json
+            total_lesions, fractal_dimension, mean_tortuosity, full_report_json, is_demo
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
@@ -297,7 +325,7 @@ def seed_demo_cases(cursor):
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?,
             ?, ?, ?, ?,
-            ?, ?, ?, ?
+            ?, ?, ?, ?, 1
         )
         """, (
             case["patient_id"], case["timestamp"], case["age"], case["gender"], case["blood_pressure"], case["height"], case["weight"],
@@ -325,7 +353,8 @@ def save_diagnostic_report(payload):
     kidney = sys_risk.get("kidney_risk", {})
     lesions = payload.get("lesion_breakdown", {})
 
-    patient_id = metadata.get("patientId") or f"OCU-2026-{datetime.now().strftime('%M%S')}"
+    patient_id = metadata.get("patientId") or f"OCU-{datetime.now().strftime('%Y-%m%d%H%M%S')}"
+    is_demo = 1 if metadata.get("is_demo") else 0
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     # Extract biomarker values
@@ -333,18 +362,17 @@ def save_diagnostic_report(payload):
     cdr = glaucoma.get("cup_to_disc_ratio")
     vcdr = glaucoma.get("vertical_cup_to_disc_ratio")
     avr = htn.get("estimated_avr_ratio")
-    fractal = 1.42
-    tortuosity = 1.05
+    # Mean of the two eyes' values, or NULL if neither could be measured
+    # (previously a parse failure silently stored 1.42 / 1.05).
+    def mean_of(param_prefix):
+        for bm in payload.get("biomarkers", []):
+            if bm.get("parameter", "").startswith(param_prefix):
+                vals = [v for v in (bm.get("value_left"), bm.get("value_right")) if isinstance(v, (int, float))]
+                return round(sum(vals) / len(vals), 4) if vals else None
+        return None
 
-    for bm in payload.get("biomarkers", []):
-        param = bm.get("parameter", "")
-        try:
-            if "Fractal" in param:
-                fractal = float(bm.get("value", 1.42))
-            elif "Tortuosity" in param:
-                tortuosity = float(bm.get("value", 1.05))
-        except (ValueError, TypeError):
-            pass
+    fractal = mean_of("Vascular Fractal")
+    tortuosity = mean_of("Mean Vessel Tortuosity")
 
     cursor.execute("""
     INSERT INTO diagnostic_reports (
@@ -354,7 +382,7 @@ def save_diagnostic_report(payload):
         glaucoma_category, glaucoma_cdr, glaucoma_vcdr, glaucoma_isnt_compliant, glaucoma_urgency,
         htn_grade, htn_stage_name, htn_avr, htn_urgency,
         heart_risk_score, heart_risk_label, kidney_risk_score, kidney_risk_label,
-        total_lesions, fractal_dimension, mean_tortuosity, full_report_json
+        total_lesions, fractal_dimension, mean_tortuosity, full_report_json, is_demo
     ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
@@ -362,7 +390,7 @@ def save_diagnostic_report(payload):
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
     )
     """, (
         patient_id, timestamp, metadata.get("age"), metadata.get("gender"), metadata.get("blood_pressure"),
@@ -373,7 +401,7 @@ def save_diagnostic_report(payload):
         glaucoma.get("diagnosis_category", "Normal"), cdr, vcdr, 1 if glaucoma.get("isnt_rule_compliant") else 0, glaucoma.get("clinical_urgency", "Routine"),
         htn.get("kwb_grade", 0), htn.get("stage_name", "No HTN"), avr, htn.get("clinical_urgency", "Routine"),
         heart.get("score", 0.0), heart.get("label", "LOW"), kidney.get("score", 0.0), kidney.get("label", "LOW"),
-        lesions.get("total_lesion_count", 0), fractal, tortuosity, json.dumps(payload)
+        lesions.get("total_lesion_count", 0), fractal, tortuosity, json.dumps(payload), is_demo
     ))
 
     inserted_id = cursor.lastrowid
@@ -382,31 +410,31 @@ def save_diagnostic_report(payload):
     return inserted_id
 
 
-def get_all_reports(search_query=None):
-    """Retrieve list of diagnostic reports for dashboard table view."""
+def get_all_reports(search_query=None, include_demo=False):
+    """Retrieve reports for the History table. Demo records only if include_demo."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
+    where, params = [], []
+    if not include_demo:
+        where.append("is_demo = 0")
     if search_query:
         param = f"%{search_query}%"
-        cursor.execute("""
-        SELECT id, patient_id, timestamp, age, gender, blood_pressure, overall_status,
-               triage_badge, dr_grade, dr_stage_name, glaucoma_category, glaucoma_cdr,
-               htn_grade, heart_risk_score, heart_risk_label, kidney_risk_score, kidney_risk_label
-        FROM diagnostic_reports
-        WHERE patient_id LIKE ? OR overall_status LIKE ? OR dr_stage_name LIKE ?
-        ORDER BY id DESC
-        """, (param, param, param))
-    else:
-        cursor.execute("""
-        SELECT id, patient_id, timestamp, age, gender, blood_pressure, overall_status,
-               triage_badge, dr_grade, dr_stage_name, glaucoma_category, glaucoma_cdr,
-               htn_grade, heart_risk_score, heart_risk_label, kidney_risk_score, kidney_risk_label
-        FROM diagnostic_reports
-        ORDER BY id DESC
-        """)
+        where.append("(patient_id LIKE ? OR overall_status LIKE ? OR dr_stage_name LIKE ?)")
+        params += [param, param, param]
+    cursor.execute(f"""
+    SELECT id, patient_id, timestamp, age, gender, blood_pressure, overall_status,
+           triage_badge, dr_grade, dr_stage_name, glaucoma_category, glaucoma_cdr,
+           htn_grade, heart_risk_score, heart_risk_label, kidney_risk_score, kidney_risk_label,
+           is_demo
+    FROM diagnostic_reports
+    {"WHERE " + " AND ".join(where) if where else ""}
+    ORDER BY id DESC
+    """, params)
 
     rows = [dict(r) for r in cursor.fetchall()]
+    for r in rows:
+        r["is_demo"] = bool(r["is_demo"])
     conn.close()
     return rows
 
@@ -434,27 +462,27 @@ def delete_report(report_id):
     return deleted
 
 
-def get_clinical_stats():
-    """Retrieve aggregate statistics for the registry view."""
+def get_clinical_stats(include_demo=False):
+    """Aggregate statistics for the History page. Demo records are excluded
+    unless include_demo is set; the number excluded is reported."""
     conn = get_db_connection()
     cursor = conn.cursor()
+    scope = "" if include_demo else "is_demo = 0 AND "
 
-    cursor.execute("SELECT COUNT(*) AS total FROM diagnostic_reports")
-    total = cursor.fetchone()["total"]
+    def count(cond="1=1"):
+        cursor.execute(f"SELECT COUNT(*) AS n FROM diagnostic_reports WHERE {scope}{cond}")
+        return cursor.fetchone()["n"]
 
-    cursor.execute("SELECT COUNT(*) AS high_priority FROM diagnostic_reports WHERE triage_badge IN ('CRITICAL', 'HIGH PRIORITY')")
-    high_priority = cursor.fetchone()["high_priority"]
-
-    cursor.execute("SELECT COUNT(*) AS dr_positive FROM diagnostic_reports WHERE dr_grade > 0")
-    dr_positive = cursor.fetchone()["dr_positive"]
-
-    cursor.execute("SELECT COUNT(*) AS glaucoma_suspects FROM diagnostic_reports WHERE glaucoma_vcdr >= 0.7")
-    glaucoma_suspects = cursor.fetchone()["glaucoma_suspects"]
-
-    conn.close()
-    return {
-        "total_screenings": total,
-        "high_priority_cases": high_priority,
-        "dr_positive_cases": dr_positive,
-        "glaucoma_suspects": glaucoma_suspects
+    stats = {
+        "total_screenings": count(),
+        "high_priority_cases": count("triage_badge IN ('CRITICAL', 'HIGH PRIORITY')"),
+        "dr_positive_cases": count("dr_grade > 0"),
+        # Same rule as the report: the assessor's own "Glaucoma suspect" result
+        # (its thresholds depend on the disc/cup model in use).
+        "glaucoma_suspects": count("glaucoma_category LIKE 'Glaucoma suspect%'"),
+        "includes_demo": bool(include_demo),
     }
+    cursor.execute("SELECT COUNT(*) AS n FROM diagnostic_reports WHERE is_demo = 1")
+    stats["demo_records"] = cursor.fetchone()["n"]
+    conn.close()
+    return stats

@@ -24,7 +24,8 @@ class GlaucomaAssessor:
     VCDR_SUSPECT = 0.7
 
     # ICD-10-CM 7th character for laterality: 1 right, 2 left, 9 unspecified
-    _LATERALITY = {"right": "1", "left": "2"}
+    _LATERALITY = {"right": "1", "left": "2", "both": "3"}
+    ASYMMETRY = 0.2  # vertical CDR difference between eyes that warrants referral
 
     def __init__(self):
         pass
@@ -104,26 +105,32 @@ class GlaucomaAssessor:
                     "recommendation": f"{reason} Retake the photo or assess the optic nerve clinically."}
 
         vcdr = float(vcdr)
+        # Cut-offs travel with the measurement method: a trained model reports
+        # VCDR on its annotators' scale, with thresholds chosen on its training data.
+        th = optic_disc_data.get("vcdr_thresholds") or {}
+        suspect_at = float(th.get("refer") or self.VCDR_SUSPECT)
+        borderline_at = float(th.get("borderline") or self.VCDR_BORDERLINE)
+        base["vcdr_thresholds_used"] = {"refer": suspect_at, "borderline": borderline_at}
         # 0-100 score for display/sorting only (VCDR-driven, ISNT supportive)
         score = float(np.clip((vcdr - 0.3) / 0.5 * 80.0, 0, 80)
                       + min(isnt_viol, 2) * 5 + min(rim_asymmetry, 1.0) * 10)
         score = float(np.clip(score, 0, 100))
 
-        if vcdr >= self.VCDR_SUSPECT:
+        if vcdr >= suspect_at:
             category = "Glaucoma suspect (large cup-to-disc ratio)"
             tier = "High Risk"
             icd10 = f"H40.02{lat}"  # open angle with borderline findings, high risk
             urgency, level = "Refer (within 4-6 weeks)", 2
             rec = ("Refer to an ophthalmologist for a glaucoma work-up: intraocular pressure, "
                    "gonioscopy, visual field test and OCT of the nerve fibre layer.")
-        elif vcdr >= self.VCDR_BORDERLINE and isnt_viol >= 1:
+        elif vcdr >= borderline_at and isnt_viol >= 1:
             category = "Glaucoma suspect (borderline cupping with ISNT rule not followed)"
             tier = "Moderate Risk"
             icd10 = f"H40.01{lat}"  # open angle with borderline findings, low risk
             urgency, level = "Refer (routine, within 3 months)", 2
             rec = ("Routine ophthalmology referral: measure intraocular pressure and obtain a "
                    "baseline visual field and OCT.")
-        elif vcdr >= self.VCDR_BORDERLINE:
+        elif vcdr >= borderline_at:
             category = "Borderline cupping"
             tier = "Low-Moderate Risk"
             icd10 = None
@@ -149,3 +156,36 @@ class GlaucomaAssessor:
                 "clinical_urgency": urgency,
                 "urgency_level": level,
                 "recommendation": rec}
+
+    def combine_eyes(self, left: Dict[str, Any], right: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Patient-level glaucoma screen: the more concerning eye, plus a check
+        for cup asymmetry between eyes (a vertical CDR difference of 0.2 or
+        more is a recognised glaucoma-suspect sign).
+        """
+        lv, rv = left.get("vertical_cup_to_disc_ratio"), right.get("vertical_cup_to_disc_ratio")
+        worse = "left" if left.get("urgency_level", 0) >= right.get("urgency_level", 0) else "right"
+        if lv is not None and rv is not None and lv != rv and left.get("urgency_level", 0) == right.get("urgency_level", 0):
+            worse = "left" if lv > rv else "right"
+        out = dict(left if worse == "left" else right)
+        asym = None if (lv is None or rv is None) else round(abs(lv - rv), 3)
+        out["vcdr_asymmetry"] = asym
+        if asym is not None and asym >= self.ASYMMETRY and out.get("urgency_level", 0) < 2:
+            bigger = "left" if lv > rv else "right"
+            out.update({
+                "diagnosis_category": "Glaucoma suspect (cup asymmetry between eyes)",
+                "risk_tier": "Moderate Risk",
+                "icd10_code": f"H40.01{self._LATERALITY[bigger]}",
+                "icd10_note": None,
+                "clinical_urgency": "Refer (routine, within 3 months)",
+                "urgency_level": 2,
+                "recommendation": (f"Vertical cup-to-disc ratio differs by {asym:.2f} between eyes (larger in the "
+                                   f"{bigger} eye). Refer for intraocular pressure, visual field and OCT."),
+            })
+            worse = bigger
+        elif (left.get("icd10_code") and right.get("icd10_code")
+              and left["icd10_code"][:-1] == right["icd10_code"][:-1]):
+            out["icd10_code"] = left["icd10_code"][:-1] + "3"
+        out["worse_eye"] = worse
+        out["per_eye"] = {"left": left, "right": right}
+        return out

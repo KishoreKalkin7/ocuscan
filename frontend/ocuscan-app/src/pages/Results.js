@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ClinicalNavbar from '../components/ClinicalNavbar';
+import { clearScan, loadResult } from '../services/scanSession';
 import './Pages.css';
 
 function Results() {
@@ -8,6 +9,8 @@ function Results() {
   const [data, setData] = useState(null);
   const [activeTab, setActiveTab] = useState('pathologies');
   const [activeLayer, setActiveLayer] = useState('vessels');
+  const [camTask, setCamTask] = useState('heart');
+  const [viewEye, setViewEye] = useState('left');
   
   // Radial gauge animated offsets (Circumference 2 * PI * 45 = 283)
   const CIRC = 283;
@@ -15,24 +18,29 @@ function Results() {
   const [kidneyOffset, setKidneyOffset] = useState(283);
 
   useEffect(() => {
-    const res = window.ocuScanResults;
-    if (!res) {
-      navigate('/');
-      return;
-    }
-    setData(res);
+    let alive = true;
+    // The report survives a page refresh (kept in the browser's IndexedDB).
+    loadResult().then((res) => {
+      if (!alive) return;
+      if (!res) {
+        navigate('/', { replace: true });
+        return;
+      }
+      setData(res);
 
-    // Animate radial gauges after component mounts
-    setTimeout(() => {
-      if (res.systemic_risk?.heart_risk?.score) {
-        const hScore = res.systemic_risk.heart_risk.score / 100;
-        setHeartOffset(CIRC - hScore * CIRC);
-      }
-      if (res.systemic_risk?.kidney_risk?.score) {
-        const kScore = res.systemic_risk.kidney_risk.score / 100;
-        setKidneyOffset(CIRC - kScore * CIRC);
-      }
-    }, 300);
+      // Animate radial gauges after component mounts
+      setTimeout(() => {
+        if (res.systemic_risk?.heart_risk?.score) {
+          const hScore = res.systemic_risk.heart_risk.score / 100;
+          setHeartOffset(CIRC - hScore * CIRC);
+        }
+        if (res.systemic_risk?.kidney_risk?.score) {
+          const kScore = res.systemic_risk.kidney_risk.score / 100;
+          setKidneyOffset(CIRC - kScore * CIRC);
+        }
+      }, 300);
+    });
+    return () => { alive = false; };
   }, [navigate]);
 
   if (!data) return null;
@@ -44,18 +52,23 @@ function Results() {
 
   const getLayerImage = () => {
     if (!visual_layers) return null;
+    const sfx = viewEye === 'right' ? '_right' : '';
     switch (activeLayer) {
-      case 'gradcam':
-        return visual_layers.gradcam_heart || visual_layers.raw_fundus;
+      case 'gradcam': {
+        const key = `gradcam_${camTask}${viewEye === 'right' ? '_right' : ''}`;
+        return visual_layers[key] || null;
+      }
+      case 'av':
+        return visual_layers[`av_overlay${sfx}`] || null;
       case 'vessels':
-        return visual_layers.vessel_overlay || visual_layers.raw_fundus;
+        return visual_layers[`vessel_overlay${sfx}`] || null;
       case 'disc':
-        return visual_layers.optic_disc_overlay || visual_layers.raw_fundus;
+        return visual_layers[`optic_disc_overlay${sfx}`] || null;
       case 'lesions':
-        return visual_layers.lesion_overlay || visual_layers.raw_fundus;
+        return visual_layers[`lesion_overlay${sfx}`] || null;
       case 'raw':
       default:
-        return visual_layers.raw_fundus;
+        return visual_layers[`raw_fundus${sfx}`] || null;
     }
   };
 
@@ -63,13 +76,14 @@ function Results() {
     window.print();
   };
 
-  const handleScanAgain = () => {
-    window.ocuScanResults = null;
-    window.leftEyeFile = null;
-    window.rightEyeFile = null;
-    window.ocuScanFormData = null;
+  const handleScanAgain = async () => {
+    await clearScan();
     navigate('/capture');
   };
+
+  const reportDate = triage_summary?.timestamp
+    ? new Date(String(triage_summary.timestamp).replace(' ', 'T'))
+    : null;
 
   return (
     <>
@@ -85,10 +99,10 @@ function Results() {
               </span>
               <div>
                 <h1 className="triage-title">
-                  {triage_summary?.overall_status || 'Clinical Screening Report'}
+                  {triage_summary?.overall_status || 'Screening report'}
                 </h1>
                 <p className="triage-meta">
-                  Patient ID: <strong>{metadata?.patientId || 'OCU-2026-X814'}</strong> • Age: <strong>{metadata?.age}</strong> ({metadata?.gender}) • BP: <strong>{metadata?.blood_pressure || '120/80'}</strong> • Diabetes: <strong>{metadata?.diabetes ? 'Positive' : 'None'}</strong> • Date: <strong>{new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong>
+                  Patient ID: <strong>{metadata?.patientId || '—'}</strong> • Age: <strong>{metadata?.age}</strong> ({metadata?.gender}) • BP: <strong>{metadata?.blood_pressure || 'not recorded'}</strong> • Diabetes: <strong>{metadata?.diabetes ? 'Positive' : 'None'}</strong> • Date: <strong>{reportDate && !Number.isNaN(reportDate.getTime()) ? reportDate.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'not recorded'}</strong>
                 </p>
               </div>
             </div>
@@ -97,14 +111,26 @@ function Results() {
               <button className="btn-outline-glass" onClick={() => navigate('/history')} title="View Patient Archive">
                 📋 Patient Archive
               </button>
-              <button className="btn-outline-glass" onClick={handlePrint} title="Print or Save as Medical Dossier PDF">
-                📄 Export Clinical PDF
+              <button className="btn-outline-glass" onClick={handlePrint} title="Print, or save as PDF from the print dialog">
+                📄 Print report
               </button>
               <button className="btn-primary-glow" onClick={handleScanAgain}>
                 + New Patient Scan
               </button>
             </div>
           </div>
+          <p className="research-notice" role="note">
+            <strong>Research use only.</strong> {data.intended_use || 'OcuScan is a research prototype, not a medical device. It is not cleared or approved by the FDA or any regulator and must not be used for diagnosis or treatment decisions.'}
+            {metadata?.is_demo && ' This is a demo record (sample photos or a demo profile).'}
+          </p>
+          {Array.isArray(data.analysis_warnings) && data.analysis_warnings.length > 0 && (
+            <div role="alert" style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid var(--amber-warning)', borderRadius: '12px', padding: '12px 16px', margin: '0 0 16px', fontSize: '13px' }}>
+              <strong style={{ color: 'var(--amber-warning)' }}>Check before relying on this report:</strong>
+              <ul style={{ margin: '6px 0 0 18px' }}>
+                {data.analysis_warnings.map((w) => <li key={w}>{w}</li>)}
+              </ul>
+            </div>
+          )}
 
           {/* Workstation Navigation Tabs */}
           <div className="workstation-tabs">
@@ -158,6 +184,12 @@ function Results() {
                       ? `Microvascular changes detected. Total lesions: ${lesion_breakdown?.total_lesion_count || 0} (MAs: ${lesion_breakdown?.microaneurysms_count || 0}, Hemorrhages: ${lesion_breakdown?.hemorrhages_count || 0}, Exudates: ${lesion_breakdown?.hard_exudates_count || 0}, CWS: ${lesion_breakdown?.cotton_wool_spots_count || 0}).`
                       : 'No microaneurysms, haemorrhages or exudates detected.'}
                   </p>
+                  {dr.per_eye && (
+                    <p className="disease-desc" style={{ fontSize: '12px' }}>
+                      OS (left): <strong>{dr.per_eye.left.dr_grade != null ? `Grade ${dr.per_eye.left.dr_grade}` : 'ungradable'}</strong> · OD (right): <strong>{dr.per_eye.right.dr_grade != null ? `Grade ${dr.per_eye.right.dr_grade}` : 'ungradable'}</strong>
+                      {dr.worse_eye && <span style={{ color: 'var(--text-muted)' }}> · report follows the {dr.worse_eye} eye</span>}
+                    </p>
+                  )}
                   {dr.grading_basis && (
                     <p className="disease-desc" style={{ fontSize: '12px' }}>Basis: {dr.grading_basis}</p>
                   )}
@@ -172,7 +204,7 @@ function Results() {
                 </div>
 
                 <div className="clinical-rec-box">
-                  <strong>Clinical Directive: </strong>
+                  <strong>Suggested next step: </strong>
                   {dr.recommendation || '—'}
                   <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--cyan-primary)' }}>
                     Urgency: {dr.clinical_urgency || '—'}
@@ -198,6 +230,7 @@ function Results() {
                   <p className="disease-desc">
                     Cup-to-Disc Ratio (CDR): <strong>{glaucoma.cup_to_disc_ratio ?? 'Not measurable'}</strong> | Vertical CDR: <strong>{glaucoma.vertical_cup_to_disc_ratio ?? 'Not measurable'}</strong>
                     <br />
+                    {glaucoma.per_eye && (<>VCDR OS (left): <strong>{glaucoma.per_eye.left.vertical_cup_to_disc_ratio ?? 'not measurable'}</strong> · OD (right): <strong>{glaucoma.per_eye.right.vertical_cup_to_disc_ratio ?? 'not measurable'}</strong>{glaucoma.vcdr_asymmetry != null && <> · difference {glaucoma.vcdr_asymmetry}</>}<br /></>)}
                     ISNT Rule: <strong style={{ color: glaucoma.isnt_rule_compliant == null ? 'var(--text-muted)' : glaucoma.isnt_rule_compliant ? 'var(--emerald-success)' : 'var(--amber-warning)' }}>
                       {glaucoma.isnt_rule_compliant == null ? 'Not assessed' : glaucoma.isnt_rule_compliant ? '✓ Followed (I ≥ S ≥ N ≥ T)' : '⚠ Not followed (supporting sign only)'}
                     </strong>
@@ -205,7 +238,7 @@ function Results() {
                 </div>
 
                 <div className="clinical-rec-box">
-                  <strong>Clinical Directive: </strong>
+                  <strong>Suggested next step: </strong>
                   {glaucoma.recommendation || '—'}
                   <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--cyan-primary)' }}>
                     Urgency: {glaucoma.clinical_urgency || '—'}
@@ -224,22 +257,23 @@ function Results() {
                     <span className="icd-tag">ICD-10: {htn.icd10_code || 'None'}</span>
                   </div>
 
-                  <span className={`grade-badge-lg grade-${htn.kwb_grade !== undefined ? htn.kwb_grade : 0}`}>
-                    KWB Grade {htn.kwb_grade}: {htn.stage_name || 'No Hypertensive Changes'}
+                  <span className={`grade-badge-lg grade-${htn.kwb_grade ?? 1}`}>
+                    {htn.kwb_grade != null ? `KWB Grade ${htn.kwb_grade}: ` : ''}{htn.stage_name || 'Not assessed'}
                   </span>
 
                   <p className="disease-desc">
-                    Arteriole-to-Venule Ratio (AVR): <strong>{htn.estimated_avr_ratio ?? 'Not measured'}</strong> (Normal: 0.67–0.75).
+                    Arteriole-to-Venule Ratio (estimated): {htn.per_eye ? (<>OS <strong>{htn.per_eye.left.estimated_avr_ratio ?? 'not measurable'}</strong> · OD <strong>{htn.per_eye.right.estimated_avr_ratio ?? 'not measurable'}</strong></>) : <strong>{htn.estimated_avr_ratio ?? 'not measurable'}</strong>} (usual range about 0.67–0.75).
+                    {Array.isArray(htn.not_assessed) && <><br /><span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Not assessed: {htn.not_assessed.join('; ')}.</span></>}
                     <br />
                     {htn.cardiovascular_risk_summary || 'Vascular caliber and branching architecture remain within normal limits.'}
                   </p>
                 </div>
 
                 <div className="clinical-rec-box">
-                  <strong>Clinical Directive: </strong>
+                  <strong>Suggested next step: </strong>
                   {htn.recommendation || 'Regular blood pressure monitoring recommended.'}
                   <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--cyan-primary)' }}>
-                    Urgency: {htn.clinical_urgency || 'Routine'}
+                    Urgency: {htn.clinical_urgency || '—'}
                   </div>
                 </div>
               </div>
@@ -251,90 +285,70 @@ function Results() {
           {activeTab === 'systemic' && (
             <div className="systemic-grid">
               
-              {/* Cardiovascular Risk */}
-              <div className="systemic-card">
-                <div className="radial-gauge-wrap">
-                  <svg className="radial-gauge-svg" viewBox="0 0 100 100">
-                    <circle className="gauge-circle-bg" cx="50" cy="50" r="45" />
-                    <circle
-                      className="gauge-circle-val"
-                      cx="50" cy="50" r="45"
-                      strokeDasharray={CIRC}
-                      strokeDashoffset={heartOffset}
-                      stroke={systemic_risk?.heart_risk?.score > 65 ? 'var(--rose-danger)' : systemic_risk?.heart_risk?.score > 35 ? 'var(--amber-warning)' : 'var(--emerald-success)'}
-                    />
-                  </svg>
-                  <div className="gauge-number">
-                    {systemic_risk?.heart_risk?.score || 0}%
-                    <span style={{ fontSize: '10px', display: 'block', color: 'var(--text-muted)', fontWeight: '600', letterSpacing: '0.05em' }}>
-                      RISK INDEX
+              {[
+                { key: 'heart', risk: systemic_risk?.heart_risk, offset: heartOffset, icon: '❤️', title: 'Cardiovascular Risk Factors' },
+                { key: 'kidney', risk: systemic_risk?.kidney_risk, offset: kidneyOffset, icon: '🫘', title: 'Kidney Disease Risk Factors' },
+              ].map(({ key, risk, offset, icon, title }) => (
+                <div className="systemic-card" key={key}>
+                  <div className="radial-gauge-wrap">
+                    <svg className="radial-gauge-svg" viewBox="0 0 100 100">
+                      <circle className="gauge-circle-bg" cx="50" cy="50" r="45" />
+                      <circle
+                        className="gauge-circle-val"
+                        cx="50" cy="50" r="45"
+                        strokeDasharray={CIRC}
+                        strokeDashoffset={offset}
+                        stroke={risk?.label === 'HIGH' ? 'var(--rose-danger)' : risk?.label === 'MEDIUM' ? 'var(--amber-warning)' : 'var(--emerald-success)'}
+                      />
+                    </svg>
+                    <div className="gauge-number">
+                      {risk?.score ?? '—'}
+                      <span style={{ fontSize: '10px', display: 'block', color: 'var(--text-muted)', fontWeight: '600', letterSpacing: '0.05em' }}>
+                        OF 100
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                      <span style={{ fontSize: '24px' }}>{icon}</span>
+                      <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '20px', fontWeight: '700' }}>
+                        {title}
+                      </h3>
+                    </div>
+
+                    <span className={`grade-badge-lg ${risk?.label === 'HIGH' ? 'grade-4' : risk?.label === 'MEDIUM' ? 'grade-2' : 'grade-0'}`} style={{ marginBottom: '10px' }}>
+                      {risk?.label} RISK-FACTOR BURDEN
                     </span>
+
+                    <p style={{ fontSize: '14px', color: 'var(--text-main)', lineHeight: '1.6', marginBottom: '8px' }}>
+                      {risk?.explanation}
+                    </p>
+
+                    {Array.isArray(risk?.factors) && (
+                      <ul style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '0 0 8px 16px' }}>
+                        {risk.factors.length === 0 && <li>No risk factors recorded.</li>}
+                        {risk.factors.map((f) => (
+                          <li key={f.factor}>{f.factor}: +{f.points}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {risk?.missing_inputs?.length > 0 && (
+                      <p style={{ fontSize: '12px', color: 'var(--amber-warning)', marginBottom: '8px' }}>
+                        Not provided: {risk.missing_inputs.join(', ')}.
+                      </p>
+                    )}
+
+                    {risk?.model_output && (
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-subtle)', paddingTop: '8px' }}>
+                        AI model output (research only): <strong style={{ color: 'var(--text-main)' }}>{risk.model_output.percent}%</strong>
+                        {' '}· uncalibrated · inputs: {risk.model_output.inputs_used?.join(', ')}
+                        <div style={{ marginTop: '4px' }}>{risk.model_output.note}</div>
+                      </div>
+                    )}
                   </div>
                 </div>
-
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '24px' }}>❤️</span>
-                    <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '20px', fontWeight: '700' }}>
-                      Cardiovascular Stress Index
-                    </h3>
-                  </div>
-
-                  <span className={`grade-badge-lg ${systemic_risk?.heart_risk?.label === 'HIGH' ? 'grade-4' : systemic_risk?.heart_risk?.label === 'MEDIUM' ? 'grade-2' : 'grade-0'}`} style={{ marginBottom: '10px' }}>
-                    {systemic_risk?.heart_risk?.label} RISK TIER
-                  </span>
-
-                  <p style={{ fontSize: '14px', color: 'var(--text-main)', lineHeight: '1.6', marginBottom: '12px' }}>
-                    {systemic_risk?.heart_risk?.explanation}
-                  </p>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Model Validation Accuracy: <strong style={{ color: 'var(--accent-teal)' }}>90.7% ROC-AUC</strong> (EfficientNet-B4 Dual-Head)
-                  </div>
-                </div>
-              </div>
-
-              {/* Chronic Kidney Disease Risk */}
-              <div className="systemic-card">
-                <div className="radial-gauge-wrap">
-                  <svg className="radial-gauge-svg" viewBox="0 0 100 100">
-                    <circle className="gauge-circle-bg" cx="50" cy="50" r="45" />
-                    <circle
-                      className="gauge-circle-val"
-                      cx="50" cy="50" r="45"
-                      strokeDasharray={CIRC}
-                      strokeDashoffset={kidneyOffset}
-                      stroke={systemic_risk?.kidney_risk?.score > 65 ? 'var(--rose-danger)' : systemic_risk?.kidney_risk?.score > 35 ? 'var(--amber-warning)' : 'var(--emerald-success)'}
-                    />
-                  </svg>
-                  <div className="gauge-number">
-                    {systemic_risk?.kidney_risk?.score || 0}%
-                    <span style={{ fontSize: '10px', display: 'block', color: 'var(--text-muted)', fontWeight: '600', letterSpacing: '0.05em' }}>
-                      RISK INDEX
-                    </span>
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '24px' }}>🫘</span>
-                    <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '20px', fontWeight: '700' }}>
-                      Renal Microangiopathy Risk
-                    </h3>
-                  </div>
-
-                  <span className={`grade-badge-lg ${systemic_risk?.kidney_risk?.label === 'HIGH' ? 'grade-4' : systemic_risk?.kidney_risk?.label === 'MEDIUM' ? 'grade-2' : 'grade-0'}`} style={{ marginBottom: '10px' }}>
-                    {systemic_risk?.kidney_risk?.label} RISK TIER
-                  </span>
-
-                  <p style={{ fontSize: '14px', color: 'var(--text-main)', lineHeight: '1.6', marginBottom: '12px' }}>
-                    {systemic_risk?.kidney_risk?.explanation}
-                  </p>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Model Validation Accuracy: <strong style={{ color: 'var(--accent-teal)' }}>86.5% ROC-AUC</strong> (EfficientNet-B4 Dual-Head)
-                  </div>
-                </div>
-              </div>
-
+              ))}
             </div>
           )}
 
@@ -371,10 +385,16 @@ function Results() {
                     🔴 Detected Lesions
                   </button>
                   <button
+                    className={`layer-btn ${activeLayer === 'av' ? 'active' : ''}`}
+                    onClick={() => setActiveLayer('av')}
+                  >
+                    🩸 Arteries / Veins
+                  </button>
+                  <button
                     className={`layer-btn ${activeLayer === 'gradcam' ? 'active' : ''}`}
                     onClick={() => setActiveLayer('gradcam')}
                   >
-                    🔥 GradCAM Heatmap
+                    🔥 AI Heatmap
                   </button>
                   <button
                     className={`layer-btn ${activeLayer === 'raw' ? 'active' : ''}`}
@@ -385,12 +405,22 @@ function Results() {
                 </div>
               </div>
 
+              <div className="layer-toggle-group" style={{ marginBottom: '12px' }}>
+                {[['left', 'Left eye (OS)'], ['right', 'Right eye (OD)']].map(([k, label]) => (
+                  <button key={k} className={`layer-btn ${viewEye === k ? 'active' : ''}`} onClick={() => setViewEye(k)}>{label}</button>
+                ))}
+                {activeLayer === 'gradcam' && [['heart', 'Heart output'], ['kidney', 'Kidney output']].map(([k, label]) => (
+                  <button key={k} className={`layer-btn ${camTask === k ? 'active' : ''}`} onClick={() => setCamTask(k)}>{label}</button>
+                ))}
+              </div>
+
               <div style={{ padding: '8px 16px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: '13px', color: 'var(--accent-teal)', fontWeight: '600' }}>
                   {activeLayer === 'vessels' && '🌿 Displaying Segmented Retinal Vascular Network overlaid in vivid green directly on fundus image'}
                   {activeLayer === 'disc' && '🎯 Displaying Optic Disc (Green) and Cup (Red) boundaries with Neuroretinal Rim (Yellow)'}
                   {activeLayer === 'lesions' && '🔴 Displaying Multi-Class Lesions (Cyan: MAs, Red: Hemorrhages, Yellow: Hard Exudates, Magenta: CWS)'}
-                  {activeLayer === 'gradcam' && '🔥 Displaying EfficientNet-B4 Neural Attention Map (Warm colors = regions driving risk)'}
+                  {activeLayer === 'gradcam' && `🔥 GradCAM for the network's ${camTask} output, ${viewEye} eye (warm = regions that most increased the output; computed with the patient's other eye, age and sex)`}
+ {activeLayer === 'av' && `🩸 Vessels measured for the artery/vein ratio, ${viewEye} eye (red: arteries, blue: veins; white circles: measurement zone 0.5-1 disc diameters from the disc)`}
                   {activeLayer === 'raw' && '👁️ Displaying Original Photographic Fundus Image (Click buttons above to see lines overlaid)'}
                 </span>
                 <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -399,10 +429,14 @@ function Results() {
               </div>
 
               <div className="viewer-stage">
-                <img
-                  src={getLayerImage()}
-                  alt={`Retinal layer: ${activeLayer}`}
-                />
+                {getLayerImage() ? (
+                  <img
+                    src={getLayerImage()}
+                    alt={`Retinal layer: ${activeLayer}`}
+                  />
+                ) : (
+                  <p style={{ color: 'var(--text-muted)', padding: '40px' }}>This layer is not available for this report.</p>
+                )}
               </div>
 
               <div className="viewer-legend">

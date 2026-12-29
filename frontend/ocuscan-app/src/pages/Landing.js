@@ -1,27 +1,32 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ClinicalNavbar from '../components/ClinicalNavbar';
+import { validateScanImage } from '../services/api';
+import { clearScan, saveEye, saveForm } from '../services/scanSession';
 import './Pages.css';
 
 function Landing() {
   const navigate = useNavigate();
+  const [demoError, setDemoError] = useState(null);
 
+  // Demo: the bundled sample photos go through the same server-side quality
+  // check as any upload, and the scan is saved as a demo record.
   const handleLaunchPitchDemo = async () => {
+    setDemoError(null);
     try {
-      // Fetch sample retinal images and convert to File objects
-      const leftResp = await fetch('/samples/sample_dr_left.png');
-      const leftBlob = await leftResp.blob();
-      const leftFile = new File([leftBlob], 'sample_dr_left.png', { type: 'image/png' });
-
-      const rightResp = await fetch('/samples/sample_dr_right.png');
-      const rightBlob = await rightResp.blob();
-      const rightFile = new File([rightBlob], 'sample_dr_right.png', { type: 'image/png' });
-
-      window.leftEyeFile = leftFile;
-      window.rightEyeFile = rightFile;
-
-      window.ocuScanFormData = {
-        patientId: 'OCU-2026-8841',
+      await clearScan();
+      for (const side of ['left', 'right']) {
+        const resp = await fetch(`/samples/sample_dr_${side}.png`);
+        const file = new File([await resp.blob()], `sample_dr_${side}.png`, { type: 'image/png' });
+        const validation = await validateScanImage(file);
+        if (!validation.valid) {
+          setDemoError(validation.reason || 'The demo images could not be checked.');
+          return;
+        }
+        await saveEye(side, { file, validation, source: 'sample' });
+      }
+      await saveForm({
+        patientId: 'DEMO-0001',
         age: 58,
         gender: 'male',
         smoking: 'former',
@@ -31,9 +36,9 @@ function Landing() {
         diabetes_type: 'type2',
         height: 174,
         weight: 84,
-        blood_pressure: '142/88'
-      };
-
+        blood_pressure: '142/88',
+        preset: true,
+      });
       navigate('/analysing');
     } catch (e) {
       navigate('/capture');
@@ -46,7 +51,7 @@ function Landing() {
       <div className="screen">
         <div className="landing-hero">
           <div className="hero-pill">
-            <span>●</span> FDA SaMD Class II Medical Protocol Architecture
+            <span>●</span> Research prototype · Not a medical device
           </div>
 
           <h1 className="hero-title">
@@ -54,7 +59,7 @@ function Landing() {
           </h1>
 
           <p className="hero-subtitle">
-            OcuScan non-invasively evaluates retinal microvasculature, optic nerve morphology, and vascular branching geometry to detect ophthalmic and systemic diseases in under 60 seconds.
+            OcuScan analyses colour fundus photos of both eyes: retinal vessels, the optic disc and cup, and visible lesions, alongside a rule-based risk-factor score. It is a research tool for screening studies, not for diagnosis.
           </p>
 
           <div className="hero-actions">
@@ -66,9 +71,14 @@ function Landing() {
               📋 Patient Archive
             </button>
             <button className="btn-outline-glass" onClick={handleLaunchPitchDemo}>
-              ⚡ Instant Pitch Demo Case
+              ⚡ Run demo case
             </button>
           </div>
+          {demoError && (
+            <p role="alert" style={{ color: 'var(--rose-danger)', fontSize: '14px', marginTop: '-12px' }}>
+              Demo could not start: {demoError}
+            </p>
+          )}
 
           {/* 5 Disease Modalities */}
           <div className="modality-grid">
@@ -76,16 +86,16 @@ function Landing() {
               <span className="modality-icon">🩸</span>
               <h3 className="modality-title">Diabetic Retinopathy</h3>
               <p className="modality-desc">
-                ETDRS 5-stage classification with automated microaneurysm, hemorrhage & exudate counting.
+                International Clinical DR scale (ICDR), graded from automatically detected microaneurysms, haemorrhages and exudates.
               </p>
-              <span className="modality-badge">ETDRS Grade 0–4</span>
+              <span className="modality-badge">ICDR grade 0–4</span>
             </div>
 
             <div className="modality-card">
               <span className="modality-icon">👁</span>
               <h3 className="modality-title">Glaucoma Suspect</h3>
               <p className="modality-desc">
-                DeepLabV3+ optic disc & cup segmentation, Cup-to-Disc Ratio (CDR), and ISNT rule validation.
+                U-Net optic disc and cup segmentation (trained on PAPILA), vertical cup-to-disc ratio and ISNT rule check.
               </p>
               <span className="modality-badge">CDR & ISNT Rule</span>
             </div>
@@ -94,36 +104,36 @@ function Landing() {
               <span className="modality-icon">🩺</span>
               <h3 className="modality-title">Hypertensive Retinopathy</h3>
               <p className="modality-desc">
-                Keith-Wagener-Barker classification evaluating true AVR, focal narrowing, and tortuosity.
+                Measured artery/vein calibre ratio and haemorrhage/exudate pattern. Covers only some Keith-Wagener-Barker signs.
               </p>
-              <span className="modality-badge">KWB Grade I–IV</span>
+              <span className="modality-badge">Partial KWB signs</span>
             </div>
 
             <div className="modality-card">
               <span className="modality-icon">❤️</span>
               <h3 className="modality-title">Cardiovascular Risk</h3>
               <p className="modality-desc">
-                EfficientNet-B4 multimodal fusion predicting 10-year systemic cardiovascular stress.
+                Rule-based risk-factor burden, shown alongside a dual-eye EfficientNet-B4 research output (uncalibrated).
               </p>
-              <span className="modality-badge">AUC 0.907</span>
+              <span className="modality-badge">Risk-factor index</span>
             </div>
 
             <div className="modality-card">
               <span className="modality-icon">🫘</span>
               <h3 className="modality-title">Chronic Kidney Disease</h3>
               <p className="modality-desc">
-                Retinal microangiopathy assessment correlating vascular rarefaction with renal function.
+                Rule-based kidney risk-factor burden, shown alongside the same network's research output (uncalibrated).
               </p>
-              <span className="modality-badge">AUC 0.865</span>
+              <span className="modality-badge">Risk-factor index</span>
             </div>
           </div>
 
           {/* Clinical Validation Badges */}
           <div style={{ display: 'flex', gap: '24px', justifyContent: 'center', color: 'var(--text-dim)', fontSize: '13px', borderTop: '1px solid var(--border-subtle)', paddingTop: '24px' }}>
-            <span>✓ Bilateral Multimodal Fusion</span>
-            <span>✓ Gradient-Weighted Class Activation Maps (GradCAM)</span>
-            <span>✓ Minkowski-Bouligand Fractal Dimension ($D_f$)</span>
-            <span>✓ HIPAA / DICOM Architecture Ready</span>
+            <span>Both eyes analysed</span>
+            <span>GradCAM heatmaps</span>
+            <span>PNG / JPEG fundus photos (DICOM not supported)</span>
+            <span>Not validated for clinical use</span>
           </div>
         </div>
       </div>

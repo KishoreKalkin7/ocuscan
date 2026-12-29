@@ -33,3 +33,7 @@ desktop.ini
 *.db
 *.sqlite
 *.sqlite3
+
+# SQLite write-ahead log files
+*.db-wal
+*.db-shm

@@ -115,6 +115,7 @@ class BifurcationAnalyzer:
         murray_compliance = "Compliant with Fluidic Minimization" if 0.80 <= mean_murray <= 1.30 else "Non-Optimal Shear Stress Geometry"
 
         return {
+            "measurable": True,
             "total_bifurcations_detected": len(bif_pts),
             "analyzed_junctions_count": len(junction_details),
             "mean_branching_angle_deg": round(mean_angle, 2),
@@ -147,12 +148,14 @@ class BifurcationAnalyzer:
         return branches
 
     def _empty_result(self) -> Dict[str, Any]:
+        # Previously returned an "optimal" 75 degrees / Murray ratio 1.0 when no junction was found.
         return {
+            "measurable": False,
             "total_bifurcations_detected": 0,
             "analyzed_junctions_count": 0,
-            "mean_branching_angle_deg": 75.0,
-            "mean_murray_law_ratio": 1.0,
-            "branching_angle_status": "Optimal Branching Angle (Physiological)",
-            "murray_law_compliance": "Compliant with Fluidic Minimization",
+            "mean_branching_angle_deg": None,
+            "mean_murray_law_ratio": None,
+            "branching_angle_status": "Not measurable",
+            "murray_law_compliance": "Not measurable",
             "sample_bifurcation_details": []
         }

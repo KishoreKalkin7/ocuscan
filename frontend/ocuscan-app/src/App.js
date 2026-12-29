@@ -19,6 +19,11 @@ function App() {
         <Route path="/results" element={<Results />} />
         <Route path="/history" element={<History />} />
       </Routes>
+      <footer className="research-footer" role="contentinfo">
+        Research use only. OcuScan is a research prototype, not a medical device: it is not cleared or
+        approved by the FDA or any regulator, has not been clinically validated, and must not be used for
+        diagnosis or treatment decisions.
+      </footer>
     </Router>
   );
 }

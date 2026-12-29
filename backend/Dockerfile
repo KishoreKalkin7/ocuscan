@@ -1,5 +1,5 @@
 # OcuScan Clinical Diagnostic Engine Dockerfile
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 # Prevent Python from writing .pyc and buffer stdout/stderr
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -18,15 +18,15 @@ WORKDIR /app
 # Upgrade pip
 RUN pip install --no-cache-dir --upgrade pip
 
-# Install PyTorch CPU first to keep image lightweight (~500MB instead of 4GB GPU wheels)
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-
-# Copy requirements and install python dependencies
+# Pinned dependencies; PyTorch from the CPU index keeps the image small
+# (~500MB instead of 4GB GPU wheels)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
 
-# Copy backend source code and trained weights
+# Copy backend source code and trained weights (if the weights are stored
+# with Git LFS, run `git lfs pull` first; pointer files fail the build here)
 COPY . .
+RUN python -c "import glob,sys; bad=[p for p in glob.glob('model/*.pth') if open(p,'rb').read(7)==b'version']; sys.exit('Git LFS pointer instead of weights: ' + ', '.join(bad) + '. Run git lfs pull.' if bad else 0)"
 
 # Expose port 8000
 EXPOSE 8000

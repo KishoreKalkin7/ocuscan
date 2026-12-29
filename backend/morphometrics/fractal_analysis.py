@@ -79,6 +79,7 @@ class FractalAnalyzer:
             clinical_risk = "Possible Proliferative Retinopathy or Vasoproliferation"
 
         return {
+            "measurable": True,
             "fractal_dimension": round(fractal_dim, 4),
             "r_squared": round(r_squared, 4),
             "vessel_density": round(vessel_density, 4),
@@ -109,9 +110,11 @@ class FractalAnalyzer:
         return int(np.sum(box_has_vessel))
 
     def _empty_result(self) -> Dict[str, Any]:
+        # Previously returned Df = 1.40 (a "normal" value) when nothing could be measured.
         return {
-            "fractal_dimension": 1.40,
-            "r_squared": 1.0,
+            "measurable": False,
+            "fractal_dimension": None,
+            "r_squared": None,
             "vessel_density": 0.0,
             "vessel_coverage_percent": 0.0,
             "complexity_status": "Indeterminate",

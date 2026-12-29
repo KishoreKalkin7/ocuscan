@@ -10,6 +10,7 @@ photo (and its mirror image), and the "dr" pair is the same photo with
 lesions painted on. Subtracting the two gives exact ground-truth lesion
 locations, which the lesion tests use.
 """
+import json
 import os
 import sys
 
@@ -213,6 +214,7 @@ def test_undecodable_rejected():
 def client(tmp_path_factory):
     import database.db as db
     db.DB_FILE = str(tmp_path_factory.mktemp("db") / "test.db")  # never touch the real DB
+    db.init_db()
     from fastapi.testclient import TestClient
     import api.main as main
     return TestClient(main.app)
@@ -245,8 +247,26 @@ def test_api_glaucoma_uses_measured_ratio(client):
     r = _post(client, _png(_read("sample_normal_left.png")), _png(_read("sample_normal_right.png")))
     g = r.json()["ophthalmic_diagnoses"]["glaucoma"]
     assert g["vertical_cup_to_disc_ratio"] is not None and g["vertical_cup_to_disc_ratio"] != 0.40
-    shown = next(b for b in r.json()["biomarkers"] if b["parameter"].startswith("Vertical"))
-    assert float(shown["value"]) == pytest.approx(g["vertical_cup_to_disc_ratio"], abs=0.01)
+    shown = next(b for b in r.json()["biomarkers"] if b["parameter"].startswith("Vertical CDR"))
+    assert shown["value_left"] == pytest.approx(g["per_eye"]["left"]["vertical_cup_to_disc_ratio"], abs=0.001)
+    assert shown["value_right"] == pytest.approx(g["per_eye"]["right"]["vertical_cup_to_disc_ratio"], abs=0.001)
+
+
+def test_api_systemic_risk_is_labelled_and_does_not_escalate_alone(client):
+    # Healthy eyes, high-risk patient form: risk factors -> referral (2), not urgent care
+    r = _post(client, _png(_read("sample_normal_left.png")), _png(_read("sample_normal_right.png")),
+              age=70, gender="male", diabetes="true", diabetes_type="type2", smoking="current",
+              family_history="true", blood_pressure="165/100", height="170", weight="95")
+    j = r.json()
+    assert j["systemic_risk"]["heart_risk"]["label"] == "HIGH"
+    assert j["systemic_risk"]["heart_risk"]["score_type"] == "risk_factor_burden"
+    assert j["systemic_risk"]["heart_risk"]["model_output"]["calibrated"] is False
+    assert j["triage_summary"]["badge"] == "MODERATE"
+    assert j["visual_layers"]["gradcam_heart_right"].startswith("data:image/png;base64,")
+    assert j["systemic_risk"]["model_info"]["metrics_verified"] is False
+    text = json.dumps(j["systemic_risk"]).lower()
+    assert "accuracy" not in text
+    assert "10-year" not in text.replace("not a 10-year risk", "")
 
 
 def test_api_dr_sample_diabetic(client):

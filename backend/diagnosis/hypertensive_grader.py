@@ -1,97 +1,106 @@
-import numpy as np
-from typing import Dict, Any
+from typing import Any, Dict, Optional
+
 
 class HypertensiveRetinopathyGrader:
     """
-    Keith-Wagener-Barker (KWB) Hypertensive Retinopathy Classification Engine.
-    Evaluates microvascular systemic hypertensive changes using vessel tortuosity,
-    Arteriole-to-Venule Ratio (AVR), bifurcation geometry, and vascular focal narrowing.
-      Grade I: Mild Generalized Arteriolar Attenuation / Copper Wiring
-      Grade II: Focal Arteriolar Constriction & AV Nicking / Salus Sign
-      Grade III: Grade II + Flame Hemorrhages / Cotton Wool Spots / Hard Exudates
-      Grade IV: Grade III + Papilledema (Optic Disc Swelling)
+    Hypertensive retinopathy signs, reported against the Keith-Wagener-Barker
+    (KWB) scale, limited to what this pipeline can actually measure:
+
+      Grade I   generalised arteriolar narrowing    -> measured AVR (estimate)
+      Grade II  focal narrowing, AV nicking         -> NOT detected
+      Grade III + haemorrhages, exudates, CWS       -> lesion detector
+      Grade IV  + papilloedema (disc swelling)      -> NOT detected
+
+    The old version computed "AVR" from tortuosity and called a disc larger
+    than 18,000 px "papilledema"; neither was a measurement. Grades II and IV
+    are now reported as not assessable, and grade III findings are flagged
+    as a pattern for a clinician to interpret (the same lesions occur in
+    diabetic retinopathy).
     """
 
-    def __init__(self):
-        pass
+    AVR_NARROWING = 0.60   # below this, report generalised arteriolar narrowing
+    AVR_BORDERLINE = 0.67
 
-    def grade(self, tortuosity_data: Dict[str, Any], bifurcation_data: Dict[str, Any], lesion_data: Dict[str, Any], disc_data: Dict[str, Any] = None) -> Dict[str, Any]:
-        """
-        Grades Hypertensive Retinopathy stage.
-        
-        Args:
-            tortuosity_data: Tortuosity metrics.
-            bifurcation_data: Branching angle & Murray's Law ratios.
-            lesion_data: Lesion counts (MAs, HEs, CWS, EXs).
-            disc_data: Optic disc metrics for papilledema detection.
-            
-        Returns:
-            Dict containing KWB Grade (0 to 4), stage description, systemic cardiovascular risk, and ICD-10 code.
-        """
-        tort_ratio = tortuosity_data.get("mean_arc_to_chord_ratio", 1.0)
-        murray_ratio = bifurcation_data.get("mean_murray_law_ratio", 1.0)
-        angle_status = bifurcation_data.get("branching_angle_status", "")
-        
-        he_count = lesion_data.get("hemorrhages_count", 0)
-        cws_count = lesion_data.get("cotton_wool_spots_count", 0)
-        ex_count = lesion_data.get("hard_exudates_count", 0)
+    def grade(self, tortuosity_data: Dict[str, Any], bifurcation_data: Dict[str, Any],
+              lesion_data: Dict[str, Any], disc_data: Dict[str, Any] = None,
+              calibre_data: Dict[str, Any] = None, systolic: Optional[int] = None,
+              diastolic: Optional[int] = None, diabetes: Optional[bool] = None) -> Dict[str, Any]:
+        calibre_data = calibre_data or {}
+        he = int(lesion_data.get("hemorrhages_count", 0))
+        cws = int(lesion_data.get("cotton_wool_spots_count", 0))
+        ex = int(lesion_data.get("hard_exudates_count", 0))
+        avr = calibre_data.get("avr") if calibre_data.get("measurable") else None
+        avr_quality = calibre_data.get("quality")
+        hypertensive_bp = (systolic is not None and systolic >= 140) or (diastolic is not None and diastolic >= 90)
+        lesions_present = he >= 2 or cws >= 1 or ex >= 3
 
-        # Arteriole-to-venule ratio needs arteries and veins to be told apart
-        # and their calibres measured. This pipeline does neither, so the
-        # ratio is NOT reported. (It used to be computed from tortuosity,
-        # which made healthy eyes "Grade II".)
-        avr_estimated = None
+        findings = []
+        if avr is None:
+            narrowing = None
+            findings.append("Arteriole-to-venule ratio not measurable on this image.")
+        elif avr < self.AVR_NARROWING:
+            narrowing = "narrowing"
+            findings.append(f"Estimated AVR {avr:.2f}: generalised arteriolar narrowing.")
+        elif avr < self.AVR_BORDERLINE:
+            narrowing = "borderline"
+            findings.append(f"Estimated AVR {avr:.2f}: borderline.")
+        else:
+            narrowing = "normal"
+            findings.append(f"Estimated AVR {avr:.2f}: within the usual range.")
 
-        # Detect potential Papilledema indicators (optic disc margin blur / elevation)
-        disc_swelling = False
-        if disc_data and disc_data.get("disc_area_px", 0) > 18000:
-            disc_swelling = True
-
-        # KWB Classification Rules
-        if he_count > 0 and cws_count > 0 and disc_swelling:
-            grade = 4
-            urgency_level = 4
-            stage = "Grade IV Hypertensive Retinopathy (Malignant Hypertension)"
-            icd10 = "H35.034"
-            cardio_risk = "CRITICAL / Malignant Hypertensive Crisis. High risk of hypertensive encephalopathy, acute stroke, or renal failure."
-            urgency = "EMERGENCY (Immediate ER / ICU evaluation for parenteral BP reduction)"
-            recommendation = "Immediate transfer to Emergency Department for controlled systemic blood pressure management."
-
-        elif (he_count >= 2 or cws_count >= 1 or ex_count >= 3) and tort_ratio > 1.15:
+        if lesions_present:
             grade = 3
-            urgency_level = 3
-            stage = "Grade III Hypertensive Retinopathy (Severe Microvascular Damage)"
-            icd10 = "H35.033"
-            cardio_risk = "HIGH CARDIOVASCULAR RISK. Associated with end-organ hypertensive injury (left ventricular hypertrophy, nephropathy)."
-            urgency = "High Risk (Same-day medical evaluation)"
-            recommendation = "Same-day internal medicine / cardiology consultation. Antihypertensive therapy adjustment required."
-
+            stage = "Haemorrhage / exudate pattern (KWB grade III signs)"
+            urgency, level = "Refer (same week if BP is high)", 2
+            rec = ("Retinal haemorrhages, exudates or cotton wool spots are present. Check blood pressure today; "
+                   "refer for ophthalmology and medical review.")
+            if diabetes:
+                rec += " In a diabetic patient these lesions may be diabetic retinopathy rather than hypertensive."
+            if hypertensive_bp and (he > 0 and cws > 0):
+                urgency, level = "Urgent (same-day blood pressure review)", 3
+        elif narrowing == "narrowing" and avr_quality == "good":
+            grade = 1
+            stage = "Generalised arteriolar narrowing (KWB grade I sign)"
+            urgency, level = "Monitor (check blood pressure)", 1
+            rec = "Arteriolar narrowing estimated from vessel calibres. Measure blood pressure; confirm clinically."
+        elif narrowing == "narrowing":
+            grade = None
+            stage = "Possible arteriolar narrowing (measurement of limited reliability)"
+            urgency, level = "Monitor (check blood pressure)", 1
+            rec = "Fewer than six vessels of one kind were measured. Measure blood pressure; review the image."
         else:
             grade = 0
-            urgency_level = 0
-            stage = "No advanced hypertensive retinopathy signs (grades I-II not assessed)"
-            icd10 = None
-            cardio_risk = ("No haemorrhage/exudate pattern of grade III-IV. Early signs (arteriolar "
-                           "narrowing, AV nicking) need measured vessel calibres and are not assessed.")
-            urgency = "Routine"
-            recommendation = "Use measured blood pressure for hypertension management; routine screening."
+            stage = "No hypertensive retinopathy signs detected"
+            urgency, level = "Routine", 0
+            rec = "No signs detected. Use measured blood pressure for hypertension management."
+
+        icd10 = None
+        if grade and grade >= 1 and hypertensive_bp:
+            icd10 = "H35.03"  # hypertensive retinopathy (add laterality digit when coding)
 
         return {
             "kwb_grade": grade,
             "stage_name": stage,
             "kwb_stage_name": stage,
-            "estimated_avr_ratio": avr_estimated,
-            "avr_note": "Not measured: artery/vein classification is not implemented.",
+            "estimated_avr_ratio": avr,
+            "crae_um": calibre_data.get("crae") if calibre_data.get("unit") == "um" else None,
+            "crve_um": calibre_data.get("crve") if calibre_data.get("unit") == "um" else None,
+            "avr_quality": avr_quality,
+            "avr_note": calibre_data.get("note"),
+            "findings": findings,
+            "not_assessed": ["Focal arteriolar narrowing and AV nicking (KWB grade II)",
+                             "Papilloedema / disc swelling (KWB grade IV)"],
             "icd10_code": icd10,
-            "cardiovascular_risk_summary": cardio_risk,
+            "cardiovascular_risk_summary": " ".join(findings),
             "clinical_urgency": urgency,
-            "urgency_level": urgency_level,
-            "recommendation": recommendation,
+            "urgency_level": level,
+            "recommendation": rec,
             "microvascular_markers": {
-                "vessel_tortuosity_ratio": round(tort_ratio, 4),
-                "murray_law_ratio": round(murray_ratio, 3),
-                "flame_hemorrhages": he_count,
-                "cotton_wool_spots": cws_count,
-                "papilledema_present": disc_swelling
-            }
+                "vessel_tortuosity_ratio": tortuosity_data.get("mean_arc_to_chord_ratio"),
+                "murray_law_ratio": bifurcation_data.get("mean_murray_law_ratio"),
+                "hemorrhages": he,
+                "cotton_wool_spots": cws,
+                "hard_exudates": ex,
+                "papilledema_assessed": False,
+            },
         }

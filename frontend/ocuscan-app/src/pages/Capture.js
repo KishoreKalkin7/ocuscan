@@ -1,8 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { validateScanImage } from '../services/api';
+import { loadEyes, saveEye } from '../services/scanSession';
 import ClinicalNavbar from '../components/ClinicalNavbar';
 import './Pages.css';
+
+const ACCEPTED_TYPES = ['image/png', 'image/jpeg'];
 
 function Capture() {
   const navigate = useNavigate();
@@ -15,28 +18,51 @@ function Capture() {
 
   const leftInputRef = useRef(null);
   const rightInputRef = useRef(null);
+  // Latest selection per eye: a slow check for an earlier file must not
+  // overwrite the result for the file now shown.
+  const selection = useRef({ left: 0, right: 0 });
 
-  const validateImage = async (file) => {
-    return await validateScanImage(file);
+  const setters = {
+    left: [setLeftImage, setLeftStatus, setLeftValidating],
+    right: [setRightImage, setRightStatus, setRightValidating],
   };
 
-  const handleImageSelect = async (file, side) => {
-    if (!file) return;
-    const imageUrl = URL.createObjectURL(file);
+  // Restore images chosen earlier in this scan (e.g. after a page refresh
+  // or coming back from the patient form).
+  useEffect(() => {
+    let alive = true;
+    loadEyes().then((eyes) => {
+      if (!alive) return;
+      ['left', 'right'].forEach((side) => {
+        const entry = eyes[side];
+        if (!entry?.file) return;
+        const [setImage, setStatus] = setters[side];
+        setImage({ url: URL.createObjectURL(entry.file), file: entry.file, source: entry.source });
+        setStatus(entry.validation || null);
+      });
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    if (side === 'left') {
-      setLeftValidating(true);
-      setLeftImage({ url: imageUrl, file });
-      const result = await validateImage(file);
-      setLeftStatus(result);
-      setLeftValidating(false);
+  const handleImageSelect = async (file, side, source = 'upload') => {
+    if (!file) return;
+    const [setImage, setStatus, setValidating] = setters[side];
+    const token = ++selection.current[side];
+    setImage({ url: URL.createObjectURL(file), file, source });
+
+    let result;
+    if (!ACCEPTED_TYPES.includes(file.type)) {
+      result = { valid: false, reason: 'Only PNG or JPEG colour fundus photos are supported. DICOM and other formats are not.' };
     } else {
-      setRightValidating(true);
-      setRightImage({ url: imageUrl, file });
-      const result = await validateImage(file);
-      setRightStatus(result);
-      setRightValidating(false);
+      setValidating(true);
+      setStatus(null);
+      result = await validateScanImage(file);
     }
+    if (token !== selection.current[side]) return; // a newer image was chosen meanwhile
+    setStatus(result);
+    setValidating(false);
+    await saveEye(side, { file, validation: result, source });
   };
 
   const handlePreloadSample = async (type = 'dr') => {
@@ -50,21 +76,21 @@ function Capture() {
       const rightBlob = await rightResp.blob();
       const rightFile = new File([rightBlob], `${prefix}_right.png`, { type: 'image/png' });
 
-      // Samples go through the same server-side check as any upload.
-      await handleImageSelect(leftFile, 'left');
-      await handleImageSelect(rightFile, 'right');
+      // Samples go through the same server-side check as any upload, and
+      // are marked as demo images (kept out of the History statistics).
+      await handleImageSelect(leftFile, 'left', 'sample');
+      await handleImageSelect(rightFile, 'right', 'sample');
     } catch (e) {
       console.error('Error preloading samples:', e);
     }
   };
 
   // Both images must have passed the server-side quality check.
-  const canProceed = Boolean(leftImage && rightImage && leftStatus?.valid && rightStatus?.valid);
+  const canProceed = Boolean(leftImage && rightImage && leftStatus?.valid && rightStatus?.valid
+    && !leftValidating && !rightValidating);
 
   const handleContinue = () => {
     if (!canProceed) return;
-    window.leftEyeFile = leftImage.file;
-    window.rightEyeFile = rightImage.file;
     navigate('/form');
   };
 
@@ -83,7 +109,7 @@ function Capture() {
           {/* Quick Demo Preload Bar */}
           <div className="demo-shortcut-bar">
             <div className="demo-shortcut-title">
-              ⚡ Pitch Preset Scans (Instant Load):
+              Demo sample photos (marked as demo, not counted in statistics):
             </div>
             <div className="demo-shortcut-buttons">
               <button className="btn-demo-pill" onClick={() => handlePreloadSample('dr')}>
@@ -115,8 +141,9 @@ function Capture() {
                 type="file"
                 ref={leftInputRef}
                 style={{ display: 'none' }}
-                accept="image/*"
+                accept="image/png,image/jpeg"
                 onChange={(e) => handleImageSelect(e.target.files[0], 'left')}
+                aria-label="Left eye image"
               />
 
               <div
@@ -131,11 +158,14 @@ function Capture() {
                     <div className="dropzone-label">
                       {leftValidating ? 'Evaluating scan quality...' : 'Select or Drop Left Eye (OS)'}
                     </div>
-                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG</div>
+                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG only</div>
                   </div>
                 )}
               </div>
 
+              {leftValidating && (
+                <p className="quality-card" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Checking image quality...</p>
+              )}
               {leftStatus && (
                 <div className="quality-card">
                   <div className="quality-header">
@@ -167,8 +197,9 @@ function Capture() {
                 type="file"
                 ref={rightInputRef}
                 style={{ display: 'none' }}
-                accept="image/*"
+                accept="image/png,image/jpeg"
                 onChange={(e) => handleImageSelect(e.target.files[0], 'right')}
+                aria-label="Right eye image"
               />
 
               <div
@@ -183,11 +214,14 @@ function Capture() {
                     <div className="dropzone-label">
                       {rightValidating ? 'Evaluating scan quality...' : 'Select or Drop Right Eye (OD)'}
                     </div>
-                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG</div>
+                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG only</div>
                   </div>
                 )}
               </div>
 
+              {rightValidating && (
+                <p className="quality-card" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Checking image quality...</p>
+              )}
               {rightStatus && (
                 <div className="quality-card">
                   <div className="quality-header">

@@ -37,7 +37,7 @@ class DiabeticRetinopathyGrader:
     SEVERE_HE_TOTAL = 20
 
     # ICD-10-CM 7th character: 1 right eye, 2 left eye, 9 unspecified
-    _LATERALITY = {"right": "1", "left": "2"}
+    _LATERALITY = {"right": "1", "left": "2", "both": "3"}
     _DM_PREFIX = {"type1": "E10", "type2": "E11"}
     # 4th/5th characters by ICDR grade, "without macular edema"
     _DR_CODES = {1: ".329", 2: ".339", 3: ".349", 4: ".359"}
@@ -57,6 +57,9 @@ class DiabeticRetinopathyGrader:
             diabetes_type: "type1", "type2" or None/"unknown".
             eye: "left" or "right" (ICD-10 laterality).
         """
+        if lesion_data.get("lesion_risk_level") == "Not analysable":
+            return self._ungradable(eye)
+
         ma = int(lesion_data.get("microaneurysms_count", 0))
         he = int(lesion_data.get("hemorrhages_count", 0))
         ex = int(lesion_data.get("hard_exudates_count", 0))
@@ -180,3 +183,41 @@ class DiabeticRetinopathyGrader:
         if lat == "9":
             note += " Eye not specified (laterality 9)."
         return code, note
+
+    def _ungradable(self, eye):
+        return {"dr_grade": None, "grading_scale": "International Clinical Diabetic Retinopathy (ICDR)",
+                "dr_stage_name": "Ungradable image", "grading_basis": "Lesion detection could not run on this image.",
+                "icd10_code": None, "icd10_note": "No code: image ungradable.", "confidence": None,
+                "possible_macular_edema": False, "clinical_urgency": "Image review needed", "urgency_level": 1,
+                "management_recommendation": "Retake the photo or examine clinically.",
+                "recommendation": "Retake the photo or examine clinically.", "limitations": [],
+                "lesion_breakdown": {}, "eye": eye}
+
+    def combine_eyes(self, left: Dict[str, Any], right: Dict[str, Any],
+                     diabetes: Optional[bool] = None, diabetes_type: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Patient-level DR result. The ICDR scale grades a patient by the worse
+        eye; both eyes' results are kept. When both eyes share the same grade
+        the bilateral ICD-10 laterality digit (3) is used.
+        """
+        grades = {"left": left.get("dr_grade"), "right": right.get("dr_grade")}
+        gradable = {k: v for k, v in grades.items() if v is not None}
+        if not gradable:
+            out = dict(left)
+            out.update({"worse_eye": None, "per_eye": {"left": left, "right": right}})
+            return out
+        worse = max(gradable, key=lambda k: (gradable[k], k == "right"))
+        out = dict(left if worse == "left" else right)
+        if len(gradable) == 2 and grades["left"] == grades["right"] and grades["left"] > 0:
+            code, note = self._icd10(grades["left"], diabetes, diabetes_type, "both")
+            out["icd10_code"], out["icd10_note"] = code, note
+        out["urgency_level"] = max(left.get("urgency_level", 0), right.get("urgency_level", 0))
+        if out["urgency_level"] > (left if worse == "left" else right).get("urgency_level", 0):
+            out["clinical_urgency"] = (right if worse == "left" else left).get("clinical_urgency")
+        out["worse_eye"] = worse
+        out["possible_macular_edema"] = bool(left.get("possible_macular_edema") or right.get("possible_macular_edema"))
+        out["per_eye"] = {"left": left, "right": right}
+        if len(gradable) < 2:
+            missing = "right" if "left" in gradable else "left"
+            out["grading_basis"] = (out.get("grading_basis") or "") + f" The {missing} eye could not be graded."
+        return out

@@ -20,3 +20,4 @@ provide independent clinical biomarkers for:
 from .tortuosity import TortuosityAnalyzer
 from .fractal_analysis import FractalAnalyzer
 from .bifurcation import BifurcationAnalyzer
+from .vessel_calibre import VesselCalibreAnalyzer, microns_per_pixel, camera_fov_degrees

@@ -1,0 +1,9 @@
+{
+  "note": "SHA-256 of the sample photos in frontend/ocuscan-app/public/samples. A scan of any of these is stored as a demo record and kept out of the statistics. Checked by tests/test_engineering_fixes.py.",
+  "sha256": {
+    "sample_dr_left.png": "7459bba9b15578b3d9cb482797b1838874cfd521712cb2508c94ec8adb8cfea7",
+    "sample_dr_right.png": "3aa79102d7fe0c9c80b962f71f6296592fdfce48bf1762c4cb63c9706614f452",
+    "sample_normal_left.png": "929dc5f120a8c08f8f8caa66bae7a3db01b742909e93b9d193bea3d7dd404764",
+    "sample_normal_right.png": "aa106d62557cff0f661fdb677bee445f5d56d92a362bf48212230af57635896f"
+  }
+}

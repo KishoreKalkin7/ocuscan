@@ -15,6 +15,7 @@ Usage:
     # result contains: binary_mask, skeleton, vessel_density, overlay, stats
 """
 
+import os
 import torch
 import numpy as np
 import cv2
@@ -27,6 +28,9 @@ from skimage.filters import frangi, sato
 
 from .preprocessing import RetinalPreprocessor
 from .models.vessel_unet import VesselUNet
+from .models.disc_cup import load_sidecar
+
+VESSEL_DEFAULTS = {"features": [64, 128, 256, 512], "attention": True, "threshold": 0.5}
 
 
 class VesselSegmentor:
@@ -59,28 +63,34 @@ class VesselSegmentor:
         self.preprocessor = RetinalPreprocessor()
         self.model = None
         self.use_deep_learning = False
+        self.threshold = 0.05          # Frangi response threshold
+        self.model_info = {"method": "frangi", "weights": None}
 
-        if model_path is not None:
+        if model_path is not None and os.path.exists(model_path):
             try:
+                cfg = load_sidecar(model_path, VESSEL_DEFAULTS)
                 self.model = VesselUNet(
                     in_channels=1, out_channels=1,
-                    features=[64, 128, 256, 512],
-                    use_attention=True
+                    features=list(cfg["features"]),
+                    use_attention=bool(cfg.get("attention", True))
                 ).to(self.device)
                 self.model.load_state_dict(
-                    torch.load(model_path, map_location=self.device)
+                    torch.load(model_path, map_location=self.device, weights_only=True)
                 )
                 self.model.eval()
                 self.use_deep_learning = True
-                print("[OK] Vessel U-Net model loaded successfully")
-            except FileNotFoundError:
-                print("[WARN] Vessel model not found, using Frangi filter fallback")
-                self.use_deep_learning = False
+                self.threshold = float(cfg.get("threshold", 0.5))
+                self.model_info = {"method": "unet", "weights": os.path.basename(model_path),
+                                   **{k: cfg[k] for k in ("trained_on", "test_metrics") if k in cfg}}
+                print(f"[OK] Vessel U-Net loaded ({os.path.basename(model_path)})")
+            except Exception as e:  # corrupt/mismatched weights: say so and use the fallback
+                print(f"[WARN] Vessel model could not be loaded ({e}); using Frangi filter")
+                self.model, self.use_deep_learning = None, False
         else:
-            print("[INFO] No vessel model path provided, using Frangi filter")
+            print("[INFO] No trained vessel model found; using Frangi filter")
 
     def segment(self, image_bytes: bytes,
-                threshold: float = 0.5) -> dict:
+                threshold: float = None) -> dict:
         """
         Full vessel segmentation pipeline.
 
@@ -115,7 +125,7 @@ class VesselSegmentor:
         prob_map = prob_map * prep['fov_mask']
 
         # Binarize with method-appropriate threshold
-        effective_threshold = threshold if self.use_deep_learning else 0.05
+        effective_threshold = self.threshold if threshold is None else threshold
         binary_mask = (prob_map > effective_threshold).astype(np.uint8)
 
         # Post-process: remove small connected components (noise)
