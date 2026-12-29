@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { getHealth } from '../services/api';
 
 /** Server status from GET /health, not a hard-coded "Active". */
@@ -16,52 +16,64 @@ export function useServerStatus() {
   return status;
 }
 
+/** A tiny fundus: black field, optic disc and two vessel arcs. */
+export function FundusMark({ className = 'wordmark-mark' }) {
+  return (
+    <svg className={className} viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="15" fill="#000" />
+      <circle cx="16" cy="16" r="13" fill="#c4452a" />
+      <path d="M10 15c4-6 11-7 18-4M10 17c4 6 11 7 18 4" stroke="#7d1d10" strokeWidth="1.4" fill="none" />
+      <circle cx="10" cy="16" r="3.4" fill="#f3c169" />
+      <circle cx="20.5" cy="16" r="1.6" fill="#8e2412" />
+    </svg>
+  );
+}
+
+const LINKS = [
+  { to: '/capture', label: 'Screen a patient', match: ['/capture', '/form', '/analysing', '/results'] },
+  { to: '/history', label: 'Records', match: ['/history'] },
+];
+
 function ClinicalNavbar({ onFastDemo }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const server = useServerStatus();
-  const label = {
-    checking: 'Checking server...',
-    online: 'Server online',
-    offline: 'Server offline',
-  }[server.state];
+  const label = { checking: 'Checking server', online: 'Server online', offline: 'Server offline' }[server.state];
+  const engines = server.health
+    ? `Vessels: ${server.health.vessel_segmentation?.method || 'unknown'}. Optic disc: ${server.health.optic_disc_segmentation?.method || 'unknown'}.`
+    : undefined;
 
   return (
-    <header className="clinical-navbar">
-      <div className="nav-brand" onClick={() => navigate('/')}>
-        <div className="brand-icon">👁</div>
-        <div>
-          <span className="brand-title">OCUSCAN</span>
-          <span className="brand-tag">RESEARCH PROTOTYPE</span>
+    <header className="nav">
+      <nav className="nav-inner" aria-label="Main">
+        <button type="button" className="wordmark" onClick={() => navigate('/')} aria-label="OcuScan home">
+          <FundusMark />
+          <span className="wordmark-text">OCUSCAN</span>
+        </button>
+        <div className="nav-links">
+          {LINKS.map((l) => (
+            <button
+              key={l.to}
+              type="button"
+              className="nav-link"
+              aria-current={l.match.includes(pathname) ? 'page' : undefined}
+              onClick={() => navigate(l.to)}
+            >
+              {l.label}
+            </button>
+          ))}
         </div>
-      </div>
-
-      <div className="nav-center-links">
-        <button className="nav-link-btn" onClick={() => navigate('/')}>
-          Overview
-        </button>
-        <button className="nav-link-btn" onClick={() => navigate('/history')}>
-          📋 Patient Archive
-        </button>
-        <button className="nav-link-btn" onClick={() => navigate('/capture')}>
-          + New Triage
-        </button>
-      </div>
-
-      <div className="nav-status">
-        <div className="status-indicator" title={server.health ? `Vessels: ${server.health.vessel_segmentation?.method || '?'}; optic disc: ${server.health.optic_disc_segmentation?.method || '?'}` : undefined}>
-          <span className="pulse-dot" style={server.state === 'online' ? undefined : { background: 'var(--rose-danger)', animation: 'none' }}></span>
-          <span>{label}</span>
+        <div className="nav-end">
+          {onFastDemo && (
+            <button type="button" className="btn-link nav-demo" onClick={onFastDemo}>
+              Run the demo case
+            </button>
+          )}
+          <span className="server-state" data-state={server.state} title={engines} role="status">
+            <span>{label}</span>
+          </span>
         </div>
-        {onFastDemo && (
-          <button
-            className="nav-btn-demo"
-            onClick={onFastDemo}
-            title="Run the sample demo case (saved as a demo record)"
-          >
-            ⚡ Demo case
-          </button>
-        )}
-      </div>
+      </nav>
     </header>
   );
 }

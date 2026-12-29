@@ -6,7 +6,6 @@ import Form from './pages/Form';
 import Analysing from './pages/Analysing';
 import Results from './pages/Results';
 import History from './pages/History';
-import './App.css';
 
 function App() {
   return (
@@ -20,9 +19,11 @@ function App() {
         <Route path="/history" element={<History />} />
       </Routes>
       <footer className="research-footer" role="contentinfo">
-        Research use only. OcuScan is a research prototype, not a medical device: it is not cleared or
-        approved by the FDA or any regulator, has not been clinically validated, and must not be used for
-        diagnosis or treatment decisions.
+        <p>
+          Research use only. OcuScan is a research prototype, not a medical device: it is not cleared or
+          approved by the FDA or any regulator, has not been clinically validated, and must not be used for
+          diagnosis or treatment decisions.
+        </p>
       </footer>
     </Router>
   );

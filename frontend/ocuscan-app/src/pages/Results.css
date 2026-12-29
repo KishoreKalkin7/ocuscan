@@ -1,0 +1,450 @@
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  padding: 28px 0 20px;
+}
+
+.report-id {
+  font-size: var(--t-xl);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.demo-tag {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  background: var(--monitor-tint);
+  color: var(--monitor);
+  border: 1px solid var(--monitor-fill);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  font-size: var(--t-sm);
+}
+
+.facts div {
+  display: flex;
+  gap: 6px;
+}
+
+.facts dt {
+  color: var(--ink-soft);
+}
+
+.facts dd {
+  font-weight: 700;
+}
+
+.report-actions {
+  display: flex;
+  gap: 10px;
+}
+
+/* The verdict: the one large statement on the page */
+.verdict {
+  border-top: 3px solid currentColor;
+  padding: 22px 0 28px;
+  display: grid;
+  gap: 12px;
+}
+
+.verdict-pass { color: var(--pass); }
+.verdict-monitor { color: var(--monitor); }
+.verdict-refer { color: var(--refer); }
+.verdict-none { color: var(--ink); }
+
+.verdict-text {
+  font-family: var(--font-chart);
+  font-size: clamp(40px, 6.4vw, 96px);
+  line-height: 0.95;
+  letter-spacing: 0.02em;
+}
+
+.verdict-why {
+  color: var(--ink);
+  font-size: var(--t-lg);
+  max-width: 60ch;
+}
+
+.warnings {
+  background: var(--monitor-tint);
+  border-left: 4px solid var(--monitor-fill);
+  padding: 16px 20px;
+  margin-bottom: 28px;
+}
+
+.warnings h2 {
+  font-size: var(--t-md);
+  margin-bottom: 6px;
+}
+
+.warnings ul {
+  padding-left: 20px;
+  font-size: var(--t-sm);
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  gap: clamp(32px, 5vw, 72px);
+  align-items: start;
+  border-top: 1px solid var(--ink);
+  padding-top: 28px;
+}
+
+.report-main {
+  display: grid;
+  gap: 56px;
+}
+
+.report-viewer {
+  position: sticky;
+  top: 88px;
+}
+
+.report-viewer .aperture-wrap {
+  max-width: 520px;
+}
+
+/* Findings: one expandable row per condition */
+.findings {
+  border-top: 1px solid var(--line-strong);
+}
+
+.finding {
+  border-bottom: 1px solid var(--line);
+}
+
+.finding summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(0, 1.6fr) auto 20px;
+  gap: 8px 20px;
+  align-items: center;
+  padding: 18px 4px;
+}
+
+.finding summary::-webkit-details-marker {
+  display: none;
+}
+
+.finding summary::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: rotate(45deg);
+  justify-self: end;
+  transition: transform 0.2s var(--ease);
+}
+
+.finding[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+.finding[data-tone='refer'] { box-shadow: inset 3px 0 0 var(--refer); }
+.finding[data-tone='monitor'] { box-shadow: inset 3px 0 0 var(--monitor-fill); }
+.finding[data-tone='pass'] { box-shadow: inset 3px 0 0 var(--pass); }
+
+.finding summary,
+.finding-body {
+  padding-left: 18px;
+}
+
+.finding summary:hover {
+  background: var(--paper-sunk);
+}
+
+.finding-name {
+  font-weight: 700;
+  font-size: var(--t-lg);
+}
+
+.finding-verdict {
+  font-size: var(--t-md);
+}
+
+.finding-eyes {
+  display: grid;
+  gap: 2px;
+  font-size: var(--t-sm);
+  white-space: nowrap;
+}
+
+.finding-body {
+  padding: 0 4px 24px 18px;
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  max-width: 72ch;
+}
+
+.kv {
+  display: grid;
+  gap: 8px;
+  font-size: var(--t-sm);
+  width: 100%;
+}
+
+.kv div {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) 1fr;
+  gap: 16px;
+}
+
+.kv dt {
+  color: var(--ink-soft);
+}
+
+.plain-list {
+  padding-left: 18px;
+  font-size: var(--t-sm);
+}
+
+/* Lesion counts, drawn as dots */
+.lesion-table {
+  border-collapse: collapse;
+  font-size: var(--t-sm);
+  width: 100%;
+}
+
+.lesion-table th,
+.lesion-table td {
+  text-align: left;
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.lesion-table thead th {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.lesion-table tbody th {
+  font-weight: 500;
+  width: 34%;
+}
+
+.lesion-n {
+  display: inline-block;
+  min-width: 2ch;
+  font-weight: 700;
+  margin-right: 10px;
+}
+
+.dots {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  vertical-align: middle;
+  max-width: 150px;
+}
+
+.dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.dots-more {
+  font-size: var(--t-xs);
+  color: var(--ink-soft);
+}
+
+/* Systemic risk factors */
+.systemic-intro {
+  max-width: 70ch;
+  margin: -6px 0 24px;
+}
+
+.risk-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+}
+
+.risk {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  border-top: 1px solid var(--line-strong);
+  padding-top: 16px;
+}
+
+.risk-title {
+  font-size: var(--t-lg);
+}
+
+.risk-score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.risk-number {
+  font-family: var(--font-chart);
+  font-size: 64px;
+  line-height: 1;
+}
+
+.risk-score .tone {
+  margin-left: 14px;
+}
+
+.risk-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+}
+
+.risk-bar span {
+  background: var(--ink);
+  border-radius: 2px;
+  min-width: 6px;
+  transition: opacity 0.15s var(--ease);
+  cursor: default;
+}
+
+.risk-bar span:nth-child(even) {
+  background: var(--ink-soft);
+}
+
+.risk-factors {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  font-size: var(--t-sm);
+}
+
+.risk-factors li {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.15s var(--ease);
+}
+
+.risk-factors li[data-hover] {
+  background: var(--paper-sunk);
+}
+
+.risk-missing {
+  color: var(--monitor);
+}
+
+.risk-model {
+  border-top: 1px dashed var(--line-strong);
+  padding-top: 10px;
+  color: var(--ink-soft);
+}
+
+/* Measurements */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.measure-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--t-sm);
+}
+
+.measure-table th,
+.measure-table td {
+  text-align: left;
+  padding: 12px 16px 12px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.measure-table thead th {
+  font-weight: 500;
+  color: var(--ink-soft);
+  border-bottom-color: var(--line-strong);
+  white-space: nowrap;
+}
+
+.measure-table tbody th {
+  display: grid;
+  gap: 2px;
+  min-width: 220px;
+  max-width: 34ch;
+}
+
+.measure-note {
+  font-weight: 400;
+}
+
+.measure-table td:nth-child(2),
+.measure-table td:nth-child(3) {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-viewer {
+    position: static;
+    order: -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .finding summary {
+    grid-template-columns: 1fr 20px;
+  }
+
+  .finding-verdict,
+  .finding-eyes {
+    grid-column: 1;
+  }
+
+  .finding summary::after {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .risk-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .kv div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+@media print {
+  .report-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .report-viewer {
+    position: static;
+    break-inside: avoid;
+  }
+
+  .finding:not([open]) .finding-body {
+    display: grid;
+  }
+
+  .verdict-text {
+    font-size: 48px;
+  }
+}

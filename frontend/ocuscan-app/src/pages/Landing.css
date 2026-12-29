@@ -1,0 +1,200 @@
+.landing {
+  padding-top: 0;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(32px, 5vw, 80px);
+  align-items: center;
+  min-height: calc(100vh - 64px);
+  padding: 40px 0 56px;
+}
+
+/* The headline is set like an eye chart: fewer, larger letters at the top. */
+.chart {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  font-family: var(--font-chart);
+  font-weight: 400;
+  line-height: 0.92;
+  letter-spacing: 0.08em;
+  margin-bottom: 36px;
+}
+
+.chart-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.l1 { font-size: clamp(76px, 10.5vw, 168px); letter-spacing: 0.14em; margin-right: -0.14em; }
+.l2 { font-size: clamp(58px, 7.8vw, 124px); letter-spacing: 0.12em; margin-right: -0.12em; margin-top: 0.08em; }
+.l3 { font-size: clamp(22px, 2.75vw, 44px); margin-top: 0.6em; }
+.l4 { font-size: clamp(18px, 2.15vw, 34px); margin-top: 0.5em; }
+.l5 { font-size: clamp(15px, 1.6vw, 26px); margin-top: 0.5em; }
+
+.hero-text {
+  font-size: var(--t-lg);
+  line-height: 1.5;
+  max-width: 34ch;
+  margin: 0 auto 28px;
+  text-align: center;
+}
+
+.hero-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.hero-note,
+.hero-error {
+  text-align: center;
+  margin-top: 20px;
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+}
+
+.hero-error {
+  color: var(--refer);
+}
+
+.hero-viewer {
+  max-width: 760px;
+  justify-self: center;
+  width: 100%;
+}
+
+.hero-viewer .aperture-wrap {
+  max-width: 560px;
+}
+
+.hero-caption {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+  margin-top: 4px;
+}
+
+/* What a screening checks */
+.checks {
+  border-top: 1px solid var(--ink);
+  padding-top: 28px;
+  margin-bottom: 72px;
+}
+
+.checks-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-sm);
+}
+
+.checks-table th,
+.checks-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 16px 20px 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.checks-table thead th {
+  font-weight: 500;
+  color: var(--ink-soft);
+  padding-top: 0;
+  border-bottom-color: var(--line-strong);
+}
+
+.checks-table tbody th {
+  font-size: var(--t-md);
+  width: 20%;
+}
+
+/* How a screening runs (a real sequence) */
+.how {
+  border-top: 1px solid var(--ink);
+  padding-top: 28px;
+}
+
+.how-steps {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 32px;
+  counter-reset: how;
+}
+
+.how-steps li {
+  counter-increment: how;
+  position: relative;
+  padding-top: 56px;
+}
+
+.how-steps li::before {
+  content: counter(how);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--font-chart);
+  font-size: 40px;
+  line-height: 1;
+}
+
+.how-steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 20px;
+  left: 44px;
+  right: -16px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.how-steps h3 {
+  font-size: var(--t-md);
+  margin-bottom: 6px;
+}
+
+.how-steps p {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+  max-width: 30ch;
+}
+
+@media (max-width: 1080px) {
+  .hero {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .checks-table thead {
+    display: none;
+  }
+
+  .checks-table tr {
+    display: grid;
+    gap: 4px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .checks-table th,
+  .checks-table td {
+    border: 0;
+    padding: 0;
+  }
+
+  .checks-table tbody th {
+    width: auto;
+  }
+
+  .how-steps {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .how-steps li::after {
+    display: none;
+  }
+}

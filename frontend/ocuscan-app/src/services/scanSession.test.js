@@ -56,3 +56,15 @@ test('sample photos or a demo profile make the scan a demo', () => {
   expect(isDemoScan({ left: { source: 'sample' }, right: { source: 'upload' } }, {})).toBe(true);
   expect(isDemoScan({ left: { source: 'upload' }, right: { source: 'upload' } }, { preset: true })).toBe(true);
 });
+
+test('two eyes saved at the same moment are both kept', async () => {
+  const f = (n) => new File(['x'], n, { type: 'image/png' });
+  await Promise.all([
+    saveEye('left', { file: f('l.png'), validation: ok, source: 'upload' }),
+    saveEye('right', { file: f('r.png'), validation: ok, source: 'upload' }),
+  ]);
+  _forgetMemory();
+  const eyes = await loadEyes();
+  expect(eyes.left.file.name).toBe('l.png');
+  expect(eyes.right.file.name).toBe('r.png');
+});

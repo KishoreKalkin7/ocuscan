@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { getDiagnosticReports, getReportById, deleteReport, getClinicalStats } from '../services/api';
 import ClinicalNavbar from '../components/ClinicalNavbar';
 import { saveResult } from '../services/scanSession';
-import './Pages.css';
+import './History.css';
 
 function History() {
   const navigate = useNavigate();
@@ -67,7 +67,7 @@ function History() {
 
   const handleDelete = async (e, reportId, patientId) => {
     e.stopPropagation();
-    if (!window.confirm(`Are you sure you want to delete patient screening ${patientId}?`)) return;
+    if (!window.confirm(`Delete the screening record for ${patientId}? This cannot be undone.`)) return;
     try {
       await deleteReport(reportId);
       setReports((prev) => prev.filter((r) => r.id !== reportId));
@@ -87,215 +87,131 @@ function History() {
     return true;
   });
 
+  const TIERS = [
+    ['ALL', `All (${reports.length})`],
+    ['HIGH', 'Urgent'],
+    ['MODERATE', 'Refer or monitor'],
+    ['NORMAL', 'Routine'],
+  ];
+  const badgeTone = (b) => (b === 'CRITICAL' || b === 'HIGH PRIORITY' ? 'refer' : b === 'MODERATE' ? 'monitor' : b === 'NORMAL' ? 'pass' : 'none');
+  const badgeText = (b) => ({ CRITICAL: 'Urgent', 'HIGH PRIORITY': 'Prompt review', MODERATE: 'Refer or monitor', NORMAL: 'Routine' }[b] || 'Unknown');
+  const glTone = (c) => (!c ? 'none' : c.startsWith('Glaucoma suspect') ? 'refer' : c.startsWith('Borderline') ? 'monitor' : c.startsWith('Not') ? 'none' : 'pass');
+
   return (
     <>
       <ClinicalNavbar />
-      <div className="screen">
-        <div className="registry-container">
-          
-          {/* Header */}
-          <div className="registry-header-row">
-            <div>
-              <div className="hero-pill" style={{ display: 'inline-flex', marginBottom: '8px' }}>
-                <span>●</span> Local research database (SQLite)
-              </div>
-              <h1 className="section-title">Patient Screening Archive</h1>
-              <p className="section-subtitle">
-                Saved screening reports from this workstation. Research use only.
-              </p>
-            </div>
-            <div>
-              <button className="btn-primary-glow" onClick={() => navigate('/capture')}>
-                + New Patient Screening
-              </button>
-            </div>
+      <main className="page records">
+        <header className="records-head">
+          <div className="page-head">
+            <h1 className="page-title">Records</h1>
+            <p className="page-lede">Screenings saved on this workstation.</p>
           </div>
+          <button type="button" className="btn" onClick={() => navigate('/capture')}>Screen a patient</button>
+        </header>
 
-          {/* Clinical KPI Metrics Bar */}
-          <div className="kpi-grid">
-            <div className="kpi-card">
-              <span className="kpi-label">Total Screenings</span>
-              <span className="kpi-value">{stats.total_screenings || 0}</span>
-              <span className="kpi-sub">
-                {stats.demo_records ? `Excludes ${stats.demo_records} demo record${stats.demo_records === 1 ? '' : 's'}` : 'Real scans only (no demo records)'}
-              </span>
-            </div>
-            <div className="kpi-card danger">
-              <span className="kpi-label">Priority Attention</span>
-              <span className="kpi-value">{stats.high_priority_cases || 0}</span>
-              <span className="kpi-sub">Critical or high-priority triage</span>
-            </div>
-            <div className="kpi-card warning">
-              <span className="kpi-label">Diabetic Retinopathy</span>
-              <span className="kpi-value">{stats.dr_positive_cases || 0}</span>
-              <span className="kpi-sub">ICDR grade 1–4 detected</span>
-            </div>
-            <div className="kpi-card info">
-              <span className="kpi-label">Glaucoma Suspects</span>
-              <span className="kpi-value">{stats.glaucoma_suspects || 0}</span>
-              <span className="kpi-sub">Flagged "glaucoma suspect" in the report</span>
-            </div>
-          </div>
+        <dl className="tally" aria-label="Totals for real scans">
+          <div><dt>Screenings</dt><dd>{stats.total_screenings || 0}</dd></div>
+          <div><dt>Urgent or prompt review</dt><dd>{stats.high_priority_cases || 0}</dd></div>
+          <div><dt>Diabetic retinopathy found</dt><dd>{stats.dr_positive_cases || 0}</dd></div>
+          <div><dt>Glaucoma suspects</dt><dd>{stats.glaucoma_suspects || 0}</dd></div>
+        </dl>
+        <p className="small muted tally-note">
+          {stats.demo_records ? `Excludes ${stats.demo_records} demo record${stats.demo_records === 1 ? '' : 's'}.` : 'Real scans only (no demo records).'}
+        </p>
 
-          {/* Search and Filters Bar */}
-          <div className="registry-controls-bar">
-            <form onSubmit={handleSearch} className="search-form">
-              <input
-                type="text"
-                placeholder="Search by Patient ID or pathology keyword..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="search-input"
-              />
-              <button type="submit" className="search-btn">
-                Search
-              </button>
-              {searchTerm && (
-                <button
-                  type="button"
-                  className="search-clear-btn"
-                  onClick={() => {
-                    setSearchTerm('');
-                    loadData('', showDemo);
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </form>
-
-            <div className="filter-pills">
-              <button
-                className={`filter-pill ${filterTier === 'ALL' ? 'active' : ''}`}
-                onClick={() => setFilterTier('ALL')}
-              >
-                All Records ({reports.length})
-              </button>
-              <button
-                className={`filter-pill ${filterTier === 'HIGH' ? 'active' : ''}`}
-                onClick={() => setFilterTier('HIGH')}
-              >
-                High Priority
-              </button>
-              <button
-                className={`filter-pill ${filterTier === 'MODERATE' ? 'active' : ''}`}
-                onClick={() => setFilterTier('MODERATE')}
-              >
-                Monitoring
-              </button>
-              <button
-                className={`filter-pill ${filterTier === 'NORMAL' ? 'active' : ''}`}
-                onClick={() => setFilterTier('NORMAL')}
-              >
-                Routine
-              </button>
-              <label className="filter-pill" style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', cursor: 'pointer' }}>
-                <input type="checkbox" checked={showDemo} onChange={(e) => setShowDemo(e.target.checked)} />
-                Show demo records
+        <div className="records-controls">
+          <form onSubmit={handleSearch} className="search" role="search">
+            <label htmlFor="records-search" className="sr-only">Search records</label>
+            <input
+              id="records-search"
+              type="search"
+              className="input"
+              placeholder="Patient ID or finding"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+            <button type="submit" className="btn btn-quiet">Search</button>
+            {searchTerm && (
+              <button type="button" className="btn-link" onClick={() => { setSearchTerm(''); loadData('', showDemo); }}>Clear</button>
+            )}
+          </form>
+          <fieldset className="segmented segmented-sm" aria-label="Filter by result">
+            {TIERS.map(([k, l]) => (
+              <label key={k}>
+                <input type="radio" name="tier" checked={filterTier === k} onChange={() => setFilterTier(k)} />
+                <span>{l}</span>
               </label>
-            </div>
-          </div>
-
-          {/* Patient Screenings Table */}
-          {loading ? (
-            <div className="loading-registry">
-              <div className="pulse-dot" style={{ width: '16px', height: '16px' }}></div>
-              <p>Loading records...</p>
-            </div>
-          ) : loadError ? (
-            <div className="empty-registry" role="alert">
-              <h3>{loadError}</h3>
-              <p>Start the backend, then reload this page.</p>
-            </div>
-          ) : filteredReports.length === 0 ? (
-            <div className="empty-registry">
-              <span style={{ fontSize: '36px' }}>📋</span>
-              <h3>No screening records found</h3>
-              <p>Start a new bilateral fundus triage scan to record patient results.</p>
-              <button className="btn-primary-glow" style={{ marginTop: '14px' }} onClick={() => navigate('/capture')}>
-                Begin New Scan
-              </button>
-            </div>
-          ) : (
-            <div className="registry-table-wrap">
-              <table className="registry-table">
-                <thead>
-                  <tr>
-                    <th>Patient ID</th>
-                    <th>Date & Time</th>
-                    <th>Demographics</th>
-                    <th>Triage Urgency</th>
-                    <th>Diabetic Retinopathy</th>
-                    <th>Glaucoma</th>
-                    <th>Cardio / Renal Risk</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredReports.map((r) => (
-                    <tr key={r.id} onClick={() => handleOpenDossier(r.id)} className="clickable-row">
-                      <td>
-                        <strong className="table-patient-id">{r.patient_id}</strong>
-                        {r.is_demo && (
-                          <span className="triage-badge-pill MODERATE" style={{ marginLeft: '6px' }} title="Demo record: not counted in the statistics">DEMO</span>
-                        )}
-                      </td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                        {r.timestamp}
-                      </td>
-                      <td>
-                        {r.age}y • {r.gender} • <span style={{ color: 'var(--text-dim)' }}>BP: {r.blood_pressure || '--'}</span>
-                      </td>
-                      <td>
-                        <span className={`triage-badge-pill ${r.triage_badge || 'NORMAL'}`}>
-                          {r.triage_badge || 'NORMAL'}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`grade-tag grade-${r.dr_grade !== undefined ? r.dr_grade : 0}`}>
-                          {r.dr_grade == null ? 'Not gradable' : `Grade ${r.dr_grade}: ${r.dr_stage_name || ''}`}
-                        </span>
-                      </td>
-                      <td>
-                        <span style={{ fontSize: '13px' }}>{r.glaucoma_category || 'Not assessed'}</span>
-                      </td>
-                      <td>
-                        <span style={{ color: r.heart_risk_label === 'HIGH' ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
-                          {r.heart_risk_score != null ? `${Math.round(r.heart_risk_score)}/100` : '--'}
-                        </span>
-                        {' • '}
-                        <span style={{ color: r.kidney_risk_label === 'HIGH' ? 'var(--rose-danger)' : 'var(--emerald-success)', fontWeight: '600' }}>
-                          {r.kidney_risk_score != null ? `${Math.round(r.kidney_risk_score)}/100` : '--'}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <button
-                          className="btn-table-action"
-                          disabled={actionLoadingId === r.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenDossier(r.id);
-                          }}
-                        >
-                          {actionLoadingId === r.id ? 'Loading...' : 'Open report →'}
-                        </button>
-                        <button
-                          className="btn-table-delete"
-                          onClick={(e) => handleDelete(e, r.id, r.patient_id)}
-                          title="Delete screening record"
-                        >
-                          ✕
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
+            ))}
+          </fieldset>
+          <label className="check">
+            <input type="checkbox" checked={showDemo} onChange={(e) => setShowDemo(e.target.checked)} />
+            Show demo records
+          </label>
         </div>
-      </div>
+
+        {loading ? (
+          <p className="records-empty" role="status">Loading records</p>
+        ) : loadError ? (
+          <div className="records-empty" role="alert">
+            <h2>{loadError}</h2>
+            <p className="muted">Start the backend, then reload this page.</p>
+          </div>
+        ) : filteredReports.length === 0 ? (
+          <div className="records-empty">
+            <h2>No screening records found</h2>
+            <p className="muted">Screen a patient to add the first record{showDemo ? '' : ', or show demo records'}.</p>
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="records-table">
+              <thead>
+                <tr>
+                  <th scope="col">Patient</th>
+                  <th scope="col">Screened</th>
+                  <th scope="col">Result</th>
+                  <th scope="col">Diabetic retinopathy</th>
+                  <th scope="col">Glaucoma</th>
+                  <th scope="col">Risk factors, heart and kidney</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredReports.map((r) => (
+                  <tr key={r.id} onClick={() => handleOpenDossier(r.id)} className="record-row">
+                    <th scope="row">
+                      <button type="button" className="record-open" onClick={(e) => { e.stopPropagation(); handleOpenDossier(r.id); }} disabled={actionLoadingId === r.id}>
+                        {r.patient_id}
+                      </button>
+                      {r.is_demo && <span className="demo-tag" title="Demo record: not counted in the totals">Demo</span>}
+                      <span className="muted small record-sub">{[r.age && `${r.age} years`, r.gender].filter(Boolean).join(', ')}</span>
+                    </th>
+                    <td className="small">{String(r.timestamp || '').replace('T', ' ').slice(0, 16)}</td>
+                    <td><span className={`tone tone-${badgeTone(r.triage_badge)}`}>{badgeText(r.triage_badge)}</span></td>
+                    <td className="small">{r.dr_grade == null ? 'Not gradable' : `Grade ${r.dr_grade}${r.dr_stage_name ? `, ${r.dr_stage_name}` : ''}`}</td>
+                    <td className="small"><span className={`tone tone-${glTone(r.glaucoma_category)}`}>{r.glaucoma_category || 'Not assessed'}</span></td>
+                    <td className="small">
+                      {r.heart_risk_score != null ? Math.round(r.heart_risk_score) : 'n/a'}
+                      {' and '}
+                      {r.kidney_risk_score != null ? Math.round(r.kidney_risk_score) : 'n/a'}
+                      <span className="muted"> of 100</span>
+                    </td>
+                    <td className="record-actions">
+                      <button
+                        type="button"
+                        className="btn-link small"
+                        onClick={(e) => handleDelete(e, r.id, r.patient_id)}
+                        aria-label={`Delete record ${r.patient_id}`}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
     </>
   );
 }

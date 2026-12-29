@@ -5,7 +5,9 @@ import {
   clearJob, eyesReady, isDemoScan, loadEyes, loadForm, loadJob, saveJob, saveResult,
 } from '../services/scanSession';
 import ClinicalNavbar from '../components/ClinicalNavbar';
-import './Pages.css';
+import Aperture from '../components/Aperture';
+import FlowSteps from '../components/FlowSteps';
+import './Analysing.css';
 
 // Shown until the server's first status arrives; after that every step's
 // status comes from the server (GET /analyses/{id}), not from a timer.
@@ -96,6 +98,8 @@ function Analysing() {
   const [queuePosition, setQueuePosition] = useState(null);
   const [failure, setFailure] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [currentStep, setCurrentStep] = useState(null);
+  const [photos, setPhotos] = useState({});
 
   useEffect(() => {
     let cancelled = false;
@@ -128,6 +132,7 @@ function Analysing() {
       }
       if (cancelled) return;
       setSteps(st.steps);
+      setCurrentStep(st.current_step || null);
       setDetail(st.detail);
       setProgress(st.progress);
       setQueuePosition(st.queue_position);
@@ -150,6 +155,11 @@ function Analysing() {
       if (!eyesReady(eyes) || !form) {
         navigate('/capture', { replace: true });
         return;
+      }
+      try {
+        setPhotos({ left: URL.createObjectURL(eyes.left.file), right: URL.createObjectURL(eyes.right.file) });
+      } catch (e) {
+        setPhotos({});
       }
       if (job?.id) {
         poll(job.id); // page was refreshed while the server was working
@@ -182,27 +192,25 @@ function Analysing() {
     setAttempt((a) => a + 1);
   };
 
+  const eyeShown = currentStep === 'left' ? 'left' : currentStep === 'right' ? 'right' : null;
+  const percent = Math.round(progress * 100);
+
   if (failure) {
     return (
       <>
         <ClinicalNavbar />
-        <div className="screen">
-          <div className="analysing-container" role="alert">
-            <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '26px', fontWeight: '800', marginBottom: '8px', color: 'var(--rose-danger)' }}>
-              {failure.title}
-            </h2>
-            <p style={{ color: 'var(--text-main)', fontSize: '15px', marginBottom: '8px' }}>{failure.message}</p>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '28px' }}>{failure.hint}</p>
-            <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
-              <button type="button" className="btn-outline-glass" onClick={() => navigate('/capture')}>
-                Back to scans
-              </button>
-              <button type="button" className="btn-primary-glow" onClick={retry}>
-                <span>Try again</span>
-              </button>
+        <main className="page analysing">
+          <FlowSteps current="analysis" />
+          <section className="analysis-failure" role="alert">
+            <h1 className="page-title">{failure.title}</h1>
+            <p className="page-lede">{failure.message}</p>
+            <p className="muted">{failure.hint}</p>
+            <div className="failure-actions">
+              <button type="button" className="btn" onClick={retry}>Try again</button>
+              <button type="button" className="btn btn-quiet" onClick={() => navigate('/capture')}>Back to photos</button>
             </div>
-          </div>
-        </div>
+          </section>
+        </main>
       </>
     );
   }
@@ -210,47 +218,53 @@ function Analysing() {
   return (
     <>
       <ClinicalNavbar />
-      <div className="screen">
-        <div className="analysing-container">
-          <div className="retinal-radar">
-            <div className="radar-beam"></div>
-            <div className="radar-crosshair"></div>
-            <div className="radar-crosshair vert"></div>
-            <div className="radar-eye-icon">👁</div>
+      <main className="page analysing">
+        <FlowSteps current="analysis" />
+        <div className="analysis-grid">
+          <div className="scan-stage">
+            <div className="scan-pair">
+              {['right', 'left'].map((side) => (
+                <figure key={side} className="scan-eye" data-active={eyeShown === side} data-done={steps.find((x) => x.label.toLowerCase().startsWith(side))?.status === 'done'}>
+                  <Aperture src={photos[side]} alt={`${side === 'right' ? 'Right' : 'Left'} eye photo`} state={eyeShown === side ? 'checking' : 'idle'}>
+                    <span />
+                  </Aperture>
+                  {eyeShown === side && <span className="scan-beam" aria-hidden="true" />}
+                  <figcaption>{side === 'right' ? 'Right eye' : 'Left eye'} <span className="eye-code">{side === 'right' ? 'OD' : 'OS'}</span></figcaption>
+                </figure>
+              ))}
+            </div>
           </div>
 
-          <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '26px', fontWeight: '800', marginBottom: '8px' }}>
-            Retinal analysis in progress
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '15px', marginBottom: '16px' }} aria-live="polite">
-            {queuePosition ? `Waiting for a free analysis slot (position ${queuePosition} in the queue)...`
-              : detail || 'Running segmentation, lesion detection and grading...'}
-          </p>
-          <div
-            role="progressbar"
-            aria-label="Analysis progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
-            style={{ height: '6px', background: 'var(--border-subtle)', borderRadius: '3px', margin: '0 auto 24px', maxWidth: '420px', overflow: 'hidden' }}
-          >
-            <div style={{ width: `${Math.round(progress * 100)}%`, height: '100%', background: 'var(--cyan-primary)', transition: 'width 0.4s' }} />
-          </div>
-
-          <div className="telemetry-card">
-            {steps.map(({ label, status }) => (
-              <div key={label} className="telemetry-item" data-status={status}>
-                <div className={`telemetry-icon ${status}`}>
-                  {status === 'done' ? '✓' : status === 'running' ? '⟳' : status === 'failed' ? '✗' : '○'}
-                </div>
-                <span style={{ color: status === 'done' ? 'var(--text-main)' : status === 'running' ? 'var(--cyan-primary)' : 'var(--text-dim)', fontWeight: status === 'running' ? '600' : '400' }}>
-                  {label}
-                </span>
-              </div>
-            ))}
-          </div>
+          <section className="analysis-steps" aria-labelledby="analysis-title">
+            <h1 id="analysis-title" className="page-title">Analysing</h1>
+            <p className="analysis-detail" aria-live="polite">
+              {queuePosition ? `Waiting for a free analysis slot, position ${queuePosition} in the queue.`
+                : detail || steps.find((x) => x.status === 'running')?.label || 'Starting the analysis.'}
+            </p>
+            <div
+              className="meter"
+              role="progressbar"
+              aria-label="Analysis progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+            >
+              <span style={{ width: `${percent}%` }} />
+            </div>
+            <ol className="step-list">
+              {steps.map(({ label, status }) => (
+                <li key={label} className="step" data-status={status}>
+                  <span className="step-mark" aria-hidden="true" />
+                  <span>{label}</span>
+                  <span className="sr-only">
+                    {status === 'done' ? ' (done)' : status === 'running' ? ' (in progress)' : status === 'failed' ? ' (failed)' : ''}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
         </div>
-      </div>
+      </main>
     </>
   );
 }

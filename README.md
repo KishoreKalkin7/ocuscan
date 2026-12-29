@@ -289,6 +289,12 @@ Each script tests on the dataset's held-out split and compares against the class
 
 ---
 
+## Interface
+
+- **Type:** Optician Sans (drawn from optician eye charts) for headings and Atkinson Hyperlegible Next (designed for low-vision readers) for text. Both are bundled with the app, so it makes no font requests to Google.
+- **Retinal viewer:** the home page and the report share one viewer. Choose a layer on the filter wheel (lesions, vessels, arteries and veins, optic disc, heatmaps), then move the lens across the photo, or switch to the whole image. On the report, each finding has a button that shows its evidence on the image.
+- **Colour means status only:** green for pass, gold for monitor, red for refer.
+
 ## Server Behaviour
 
 - **Scans never block the server.** Each scan runs on a fixed pool of worker threads, so health checks, the History page and progress polls stay responsive while scans run. `OCUSCAN_SCAN_WORKERS` (default 2) scans run at once; up to `OCUSCAN_MAX_PENDING_SCANS` (default 16) can be queued or running, after which the server answers HTTP 503 "Server busy".

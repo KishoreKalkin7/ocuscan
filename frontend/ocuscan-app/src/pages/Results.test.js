@@ -25,7 +25,7 @@ beforeEach(async () => {
 
 test('systemic cards show the rule-based index, its factors and the uncalibrated model output, with no AUC claim', async () => {
   render(<MemoryRouter><Results /></MemoryRouter>);
-  fireEvent.click(await screen.findByText(/Systemic/i));
+  await screen.findByText(/Systemic risk factors/i);
   expect(screen.getAllByText(/RISK-FACTOR BURDEN/).length).toBe(2);
   expect(screen.getAllByText('Diabetes: +14').length).toBe(2);
   expect(screen.getByText('3.28%')).toBeInTheDocument();
@@ -34,16 +34,21 @@ test('systemic cards show the rule-based index, its factors and the uncalibrated
   expect(screen.queryByText(/Accuracy/)).not.toBeInTheDocument();
 });
 
-test('heatmap viewer switches between eyes', async () => {
+test('the viewer switches layer and eye', async () => {
   render(<MemoryRouter><Results /></MemoryRouter>);
   await screen.findByText(/Research use only/);
-  fireEvent.click(screen.getByText(/Inspector|Visual|Image/i, { selector: 'button' }));
-  fireEvent.click(screen.getByText(/AI Heatmap/));
-  expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,HL');
-  fireEvent.click(screen.getByText('Right eye (OD)'));
-  expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,HR');
-  fireEvent.click(screen.getByText('Kidney output'));
+  fireEvent.click(screen.getByRole('radio', { name: 'Heatmap, heart output' }));
+  const stage = () => screen.getByRole('group', { name: /eye$/ });
+  expect(stage().querySelector('.viewer-layer')).toHaveAttribute('src', 'data:image/png;base64,HR');
+  fireEvent.click(screen.getByRole('radio', { name: 'Left eye OS' }));
+  expect(stage().querySelector('.viewer-layer')).toHaveAttribute('src', 'data:image/png;base64,HL');
+  fireEvent.click(screen.getByRole('radio', { name: 'Heatmap, kidney output' }));
   expect(screen.getByText(/not available/)).toBeInTheDocument();
+});
+
+test('the verdict is stated in plain words', async () => {
+  render(<MemoryRouter><Results /></MemoryRouter>);
+  expect(await screen.findByText('Refer to a specialist')).toBeInTheDocument();
 });
 
 test('the report states research use only', async () => {

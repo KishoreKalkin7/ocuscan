@@ -28,10 +28,19 @@ beforeEach(async () => {
 test('the form starts empty: no diabetic profile is assumed', async () => {
   renderAt();
   expect(await screen.findByLabelText(/Age/)).toHaveValue(null);
-  expect(screen.getByLabelText(/Biological Sex/)).toHaveValue('');
-  expect(screen.getByLabelText(/Smoking/)).toHaveValue('');
-  expect(screen.getByLabelText(/Blood Pressure/)).toHaveValue('');
+  expect(screen.getByLabelText(/Blood pressure/)).toHaveValue('');
+  // No sex, smoking or alcohol answer is pre-selected, and no switch is on
+  expect(screen.getAllByRole('radio').every((r) => !r.checked)).toBe(true);
   expect(screen.getAllByRole('checkbox').every((c) => !c.checked)).toBe(true);
+  expect(screen.queryByRole('radiogroup', { name: 'Diabetes type' })).not.toBeInTheDocument();
+});
+
+test('choosing diabetes asks for its type', async () => {
+  renderAt();
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Diagnosed with diabetes/ }));
+  expect(screen.getByRole('radiogroup', { name: 'Diabetes type' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: 'Type 1' }));
+  expect(screen.getByRole('radio', { name: 'Type 1' })).toBeChecked();
 });
 
 test('submitting an empty form shows what is missing', async () => {

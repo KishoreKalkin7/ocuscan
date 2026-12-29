@@ -71,13 +71,24 @@ async function remove(key) {
 // ---- eyes -----------------------------------------------------------------
 // Each eye: { file: File, validation: {valid, reason, ...}, source: 'upload' | 'sample' }
 
-export async function saveEye(side, entry) {
-  const eyes = (await get('eyes')) || {};
-  eyes[side] = entry;
-  await put('eyes', eyes);
-  // New images mean any earlier job or report no longer belongs to this scan.
-  await remove('job');
-  await remove('result');
+// Saves run one after another: two eyes chosen at the same moment must not
+// both read the old record and overwrite each other's photo.
+let writeQueue = Promise.resolve();
+function serial(fn) {
+  const run = writeQueue.then(fn, fn);
+  writeQueue = run.catch(() => {});
+  return run;
+}
+
+export function saveEye(side, entry) {
+  return serial(async () => {
+    const eyes = { ...((await get('eyes')) || {}) };
+    eyes[side] = entry;
+    await put('eyes', eyes);
+    // New images mean any earlier job or report no longer belongs to this scan.
+    await remove('job');
+    await remove('result');
+  });
 }
 
 export async function loadEyes() {
@@ -128,8 +139,8 @@ export async function loadResult() {
 }
 
 /** Forget the whole scan (after "New patient scan"). */
-export async function clearScan() {
-  await Promise.all(['eyes', 'form', 'job', 'result'].map(remove));
+export function clearScan() {
+  return serial(() => Promise.all(['eyes', 'form', 'job', 'result'].map(remove)));
 }
 
 /** For tests: drop the in-memory copy (simulates a page refresh). */

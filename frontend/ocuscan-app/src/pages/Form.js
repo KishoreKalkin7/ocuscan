@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ClinicalNavbar from '../components/ClinicalNavbar';
+import Aperture from '../components/Aperture';
+import FlowSteps from '../components/FlowSteps';
 import { eyesReady, loadEyes, loadForm, saveForm } from '../services/scanSession';
-import './Pages.css';
+import './Form.css';
 
 const suggestPatientId = () => `OCU-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -60,6 +62,7 @@ function Form() {
   const [formData, setFormData] = useState(emptyForm);
   const [errors, setErrors] = useState({});
   const [ready, setReady] = useState(false);
+  const [thumbs, setThumbs] = useState({});
 
   // The form is only reachable with two images that passed the quality
   // check; a form filled in earlier for this scan is restored.
@@ -72,6 +75,11 @@ function Form() {
         return;
       }
       if (saved) setFormData({ ...emptyForm(), ...saved });
+      try {
+        setThumbs({ left: URL.createObjectURL(eyes.left.file), right: URL.createObjectURL(eyes.right.file) });
+      } catch (e) {
+        setThumbs({});
+      }
       setReady(true);
     });
     return () => { alive = false; };
@@ -121,283 +129,138 @@ function Form() {
   };
 
   const fieldError = (name) => errors[name] && (
-    <span role="alert" style={{ color: 'var(--rose-danger)', fontSize: '11px' }}>{errors[name]}</span>
+    <span role="alert" className="field-error" id={`${name}-error`}>{errors[name]}</span>
   );
+
+  const choice = (name, legend, options) => (
+    <fieldset className="field" aria-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `${name}-error` : undefined}>
+      <legend className="field-label">{legend}</legend>
+      <div className="segmented" role="radiogroup" aria-label={legend}>
+        {options.map(([value, label]) => (
+          <label key={value}>
+            <input type="radio" name={name} value={value} checked={formData[name] === value} onChange={handleChange} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+      {fieldError(name)}
+    </fieldset>
+  );
+
+  const toggle = (name, label, hint) => (
+    <label className="switch">
+      <input type="checkbox" name={name} checked={formData[name]} onChange={handleChange} />
+      <span className="switch-track" aria-hidden="true" />
+      <span className="switch-text">
+        <strong>{label}</strong>
+        <span className="small muted">{hint}</span>
+      </span>
+    </label>
+  );
+
+  const bmiBand = bmi ? (bmi >= 30 ? 'obese range' : bmi >= 25 ? 'overweight range' : bmi < 18.5 ? 'underweight range' : 'healthy range') : null;
 
   if (!ready) return null;
 
   return (
     <>
       <ClinicalNavbar />
-      <div className="screen">
-        <div className="form-card">
-          <div className="ehr-header">
-            <div>
-              <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '24px', fontWeight: '700' }}>
-                Patient details
-              </h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginTop: '4px' }}>
-                Used for the risk-factor score and grading. Leave optional fields blank if not known; nothing is assumed.
+      <main className="page patient">
+        <FlowSteps current="patient" />
+        <div className="patient-grid">
+          <aside className="patient-aside" aria-label="Photos for this screening">
+            <div className="thumb-pair">
+              <figure>
+                <Aperture src={thumbs.right} alt="Right eye photo" state="passed" />
+                <figcaption>Right eye <span className="eye-code">OD</span></figcaption>
+              </figure>
+              <figure>
+                <Aperture src={thumbs.left} alt="Left eye photo" state="passed" />
+                <figcaption>Left eye <span className="eye-code">OS</span></figcaption>
+              </figure>
+            </div>
+            <button type="button" className="btn-link small" onClick={() => navigate('/capture')}>Change photos</button>
+          </aside>
+
+          <div>
+            <header className="page-head">
+              <h1 className="page-title">Patient</h1>
+              <p className="page-lede">
+                Used for the risk-factor score and for grading. Leave anything you do not know blank; nothing is assumed.
               </p>
-            </div>
-            <div className="patient-id-tag">
-              <label htmlFor="patientId">ID: </label>
-              <input
-                id="patientId"
-                name="patientId"
-                value={formData.patientId}
-                onChange={handleChange}
-                style={{ background: 'transparent', border: 'none', borderBottom: '1px solid var(--border-subtle)', color: 'inherit', fontWeight: 700, width: '140px' }}
-              />
-              {fieldError('patientId')}
-            </div>
+            </header>
+
+            <form onSubmit={handleSubmit} noValidate className="patient-form">
+              {formData.preset && (
+                <p role="status" className="demo-banner">
+                  Demo profile in use. This scan will be saved as a demo record and left out of the statistics.
+                  {' '}<button type="button" className="btn-link" onClick={handleClear}>Clear the form</button>
+                </p>
+              )}
+
+              <section className="form-section" aria-labelledby="sec-patient">
+                <h2 id="sec-patient" className="form-section-title">About the patient</h2>
+                <div className="field-row">
+                  <div className="field">
+                    <label className="field-label" htmlFor="patientId">Patient ID</label>
+                    <input id="patientId" name="patientId" className="input" value={formData.patientId} onChange={handleChange} autoComplete="off" />
+                    {fieldError('patientId')}
+                  </div>
+                  <div className="field field-narrow">
+                    <label className="field-label" htmlFor="age">Age (years)</label>
+                    <input id="age" type="number" name="age" className="input" inputMode="numeric" value={formData.age} onChange={handleChange} min="1" max="120" />
+                    {fieldError('age')}
+                  </div>
+                </div>
+                {choice('gender', 'Biological sex', [['female', 'Female'], ['male', 'Male'], ['other', 'Other']])}
+              </section>
+
+              <section className="form-section" aria-labelledby="sec-health">
+                <h2 id="sec-health" className="form-section-title">Health history</h2>
+                {toggle('diabetes', 'Diagnosed with diabetes', 'Turns on diabetic retinopathy coding')}
+                {formData.diabetes && choice('diabetes_type', 'Diabetes type', [['type2', 'Type 2'], ['type1', 'Type 1'], ['unknown', 'Not known']])}
+                {toggle('family_history', 'Heart attack or stroke in a parent or sibling', 'Before age 55 in men or 65 in women')}
+                {choice('smoking', 'Smoking', [['never', 'Never'], ['former', 'Former'], ['current', 'Current']])}
+                {choice('alcohol', 'Alcohol', [['never', 'Never or rarely'], ['occasional', 'Occasional'], ['frequent', 'Regular']])}
+              </section>
+
+              <section className="form-section" aria-labelledby="sec-measure">
+                <h2 id="sec-measure" className="form-section-title">Measurements <span className="muted small">optional</span></h2>
+                <div className="field-row">
+                  <div className="field">
+                    <label className="field-label" htmlFor="blood_pressure">Blood pressure (mmHg)</label>
+                    <input id="blood_pressure" name="blood_pressure" className="input" value={formData.blood_pressure} onChange={handleChange} placeholder="128/82" inputMode="numeric" />
+                    {fieldError('blood_pressure')}
+                  </div>
+                  <div className="field field-narrow">
+                    <label className="field-label" htmlFor="height">Height (cm)</label>
+                    <input id="height" type="number" name="height" className="input" value={formData.height} onChange={handleChange} />
+                    {fieldError('height')}
+                  </div>
+                  <div className="field field-narrow">
+                    <label className="field-label" htmlFor="weight">Weight (kg)</label>
+                    <input id="weight" type="number" name="weight" className="input" value={formData.weight} onChange={handleChange} />
+                    {fieldError('weight')}
+                  </div>
+                </div>
+                <p className="bmi" aria-live="polite">
+                  {bmi ? <>Body mass index <strong>{bmi}</strong> <span className="muted">({bmiBand})</span></> : <span className="muted">Body mass index appears when height and weight are filled in.</span>}
+                </p>
+              </section>
+
+              <div className="form-actions">
+                <button type="submit" className="btn">Run analysis</button>
+                <p className="small muted">
+                  Demo profiles:{' '}
+                  <button type="button" className="btn-link" onClick={() => handleFillPreset('dr')}>Demo A (hypertensive and diabetic)</button>
+                  {' or '}
+                  <button type="button" className="btn-link" onClick={() => handleFillPreset('healthy')}>Demo B (healthy)</button>
+                </p>
+              </div>
+            </form>
           </div>
-
-          {/* Quick Preset Bar for Pitch */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', background: 'rgba(255,255,255,0.03)', padding: '10px 16px', borderRadius: '12px' }}>
-            <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-              Demo profiles (saved as demo records):
-            </span>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                type="button"
-                className="btn-demo-pill"
-                onClick={() => handleFillPreset('dr')}
-              >
-                Demo A (hypertensive & diabetic)
-              </button>
-              <button
-                type="button"
-                className="btn-demo-pill"
-                onClick={() => handleFillPreset('healthy')}
-              >
-                Demo B (healthy)
-              </button>
-              <button
-                type="button"
-                className="btn-demo-pill"
-                onClick={handleClear}
-              >
-                Clear form
-              </button>
-            </div>
-          </div>
-
-          {formData.preset && (
-            <p role="status" style={{ fontSize: '13px', color: 'var(--amber-warning)', margin: '-12px 0 20px' }}>
-              Demo profile in use: this scan will be saved as a demo record and left out of the statistics.
-            </p>
-          )}
-
-          <form onSubmit={handleSubmit} noValidate>
-            {/* Section 1: Demographics */}
-            <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '14px', color: 'var(--cyan-primary)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', marginBottom: '14px' }}>
-                1. Patient Demographics
-              </h3>
-              <div className="form-grid-3">
-                <div className="form-field">
-                  <label className="field-label" htmlFor="age">Age (Years)</label>
-                  <input
-                    id="age"
-                    type="number"
-                    name="age"
-                    className="field-input"
-                    value={formData.age}
-                    onChange={handleChange}
-                    placeholder="e.g. 58"
-                  />
-                  {fieldError('age')}
-                </div>
-
-                <div className="form-field">
-                  <label className="field-label" htmlFor="gender">Biological Sex</label>
-                  <select
-                    id="gender"
-                    name="gender"
-                    className="field-select"
-                    value={formData.gender}
-                    onChange={handleChange}
-                  >
-                    <option value="" disabled>Select...</option>
-                    <option value="male">Male</option>
-                    <option value="female">Female</option>
-                    <option value="other">Other</option>
-                  </select>
-                  {fieldError('gender')}
-                </div>
-
-                <div className="form-field">
-                  <label className="field-label" htmlFor="blood_pressure">Blood Pressure (Systolic/Diastolic, optional)</label>
-                  <input
-                    id="blood_pressure"
-                    type="text"
-                    name="blood_pressure"
-                    className="field-input"
-                    value={formData.blood_pressure}
-                    onChange={handleChange}
-                    placeholder="e.g. 142/88"
-                  />
-                  {fieldError('blood_pressure')}
-                </div>
-              </div>
-            </div>
-
-            {/* Section 2: Anthropometrics */}
-            <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '14px', color: 'var(--cyan-primary)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', marginBottom: '14px' }}>
-                2. Vitals & Anthropometrics
-              </h3>
-              <div className="form-grid-3">
-                <div className="form-field">
-                  <label className="field-label">Height (cm)</label>
-                  <input
-                    type="number"
-                    name="height"
-                    className="field-input"
-                    value={formData.height}
-                    onChange={handleChange}
-                    placeholder="e.g. 174 (optional)"
-                  />
-                  {fieldError('height')}
-                </div>
-
-                <div className="form-field">
-                  <label className="field-label">Weight (kg)</label>
-                  <input
-                    type="number"
-                    name="weight"
-                    className="field-input"
-                    value={formData.weight}
-                    onChange={handleChange}
-                    placeholder="e.g. 84 (optional)"
-                  />
-                  {fieldError('weight')}
-                </div>
-
-                <div className="form-field">
-                  <label className="field-label">Calculated BMI Index</label>
-                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-subtle)', borderRadius: '10px', padding: '12px 14px', fontSize: '14px', color: 'var(--cyan-primary)', fontFamily: 'var(--font-mono)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{bmi ? `${bmi} kg/m²` : '--'}</span>
-                    {bmi && (
-                      <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: bmi > 25 ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.2)', color: bmi > 25 ? 'var(--amber-warning)' : 'var(--emerald-success)' }}>
-                        {bmi > 30 ? 'Obese' : bmi > 25 ? 'Overweight' : 'Normal'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Section 3: Systemic Risk Factors */}
-            <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '14px', color: 'var(--cyan-primary)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', marginBottom: '14px' }}>
-                3. Systemic Medical History
-              </h3>
-              <div className="toggles-section">
-                <div className="switch-box">
-                  <div>
-                    <div style={{ fontWeight: '600', fontSize: '14px' }}>Diagnosed Diabetes Mellitus</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Type 1 or Type 2 Diabetes</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    name="diabetes"
-                    checked={formData.diabetes}
-                    onChange={handleChange}
-                    style={{ width: '20px', height: '20px', accentColor: 'var(--cyan-primary)', cursor: 'pointer' }}
-                  />
-                </div>
-
-                <div className="switch-box">
-                  <div>
-                    <div style={{ fontWeight: '600', fontSize: '14px' }}>Family Cardiovascular History</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Early MI or stroke in first-degree relative</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    name="family_history"
-                    checked={formData.family_history}
-                    onChange={handleChange}
-                    style={{ width: '20px', height: '20px', accentColor: 'var(--cyan-primary)', cursor: 'pointer' }}
-                  />
-                </div>
-              </div>
-
-              <div className="form-grid-3">
-                {formData.diabetes && (
-                  <div className="form-field">
-                    <label className="field-label">Diabetes Type</label>
-                    <select
-                      id="diabetes_type"
-                      name="diabetes_type"
-                      className="field-select"
-                      value={formData.diabetes_type}
-                      onChange={handleChange}
-                    >
-                      <option value="" disabled>Select...</option>
-                      <option value="type2">Type 2</option>
-                      <option value="type1">Type 1</option>
-                      <option value="unknown">Other / not known</option>
-                    </select>
-                    {fieldError('diabetes_type')}
-                  </div>
-                )}
-                <div className="form-field">
-                  <label className="field-label" htmlFor="smoking">Smoking Status</label>
-                  <select
-                    id="smoking"
-                    name="smoking"
-                    className="field-select"
-                    value={formData.smoking}
-                    onChange={handleChange}
-                  >
-                    <option value="" disabled>Select...</option>
-                    <option value="never">Never Smoked</option>
-                    <option value="former">Former Smoker</option>
-                    <option value="current">Current Smoker</option>
-                  </select>
-                  {fieldError('smoking')}
-                </div>
-
-                <div className="form-field">
-                  <label className="field-label" htmlFor="alcohol">Alcohol Intake</label>
-                  <select
-                    id="alcohol"
-                    name="alcohol"
-                    className="field-select"
-                    value={formData.alcohol}
-                    onChange={handleChange}
-                  >
-                    <option value="" disabled>Select...</option>
-                    <option value="never">Never / Rare</option>
-                    <option value="occasional">Moderate / Occasional</option>
-                    <option value="frequent">Regular / Frequent</option>
-                  </select>
-                  {fieldError('alcohol')}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '16px', justifyContent: 'flex-end', borderTop: '1px solid var(--border-subtle)', paddingTop: '24px' }}>
-              <button
-                type="button"
-                className="btn-outline-glass"
-                onClick={() => navigate('/capture')}
-              >
-                Back to Scans
-              </button>
-              <button
-                type="submit"
-                className="btn-primary-glow"
-              >
-                <span>Run analysis</span>
-                <span>→</span>
-              </button>
-            </div>
-          </form>
         </div>
-      </div>
+      </main>
     </>
   );
 }
