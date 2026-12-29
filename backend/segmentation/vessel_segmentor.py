@@ -153,8 +153,13 @@ class VesselSegmentor:
             'method': 'unet' if self.use_deep_learning else 'frangi',
         }
 
+        h_orig, w_orig = prep['original_size']
         return {
             'binary_mask': binary_mask * 255,
+            # Same mask in original-image coordinates (padding removed)
+            'binary_mask_full': self.preprocessor.unletterbox(
+                binary_mask, prep['scale_info'], (h_orig, w_orig)) * 255,
+            'scale_info': prep['scale_info'],
             'probability_map': prob_map,
             'skeleton': skeleton * 255,
             'vessel_density': vessel_density,
@@ -266,12 +271,10 @@ class VesselSegmentor:
         Create a color overlay of vessels on the original image.
         Vessels are highlighted in bright green.
         """
-        # Resize mask back to original image dimensions
+        # Map mask back to original image dimensions (remove padding first,
+        # otherwise vessels are drawn in the wrong place on non-square photos)
         h, w = original_bgr.shape[:2]
-        mask_resized = cv2.resize(
-            binary_mask.astype(np.uint8),
-            (w, h), interpolation=cv2.INTER_NEAREST
-        )
+        mask_resized = self.preprocessor.unletterbox(binary_mask, scale_info, (h, w))
 
         # Create overlay
         overlay = original_bgr.copy()

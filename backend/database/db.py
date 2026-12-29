@@ -329,9 +329,10 @@ def save_diagnostic_report(payload):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     # Extract biomarker values
-    cdr = glaucoma.get("cup_to_disc_ratio", 0.40)
-    vcdr = glaucoma.get("vertical_cup_to_disc_ratio", 0.40)
-    avr = htn.get("estimated_avr_ratio", 0.68)
+    # Store NULL when the disc could not be measured; never a made-up 0.40
+    cdr = glaucoma.get("cup_to_disc_ratio")
+    vcdr = glaucoma.get("vertical_cup_to_disc_ratio")
+    avr = htn.get("estimated_avr_ratio")
     fractal = 1.42
     tortuosity = 1.05
 
@@ -447,7 +448,7 @@ def get_clinical_stats():
     cursor.execute("SELECT COUNT(*) AS dr_positive FROM diagnostic_reports WHERE dr_grade > 0")
     dr_positive = cursor.fetchone()["dr_positive"]
 
-    cursor.execute("SELECT COUNT(*) AS glaucoma_suspects FROM diagnostic_reports WHERE glaucoma_cdr >= 0.5")
+    cursor.execute("SELECT COUNT(*) AS glaucoma_suspects FROM diagnostic_reports WHERE glaucoma_vcdr >= 0.7")
     glaucoma_suspects = cursor.fetchone()["glaucoma_suspects"]
 
     conn.close()

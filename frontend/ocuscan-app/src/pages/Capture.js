@@ -50,17 +50,16 @@ function Capture() {
       const rightBlob = await rightResp.blob();
       const rightFile = new File([rightBlob], `${prefix}_right.png`, { type: 'image/png' });
 
-      setLeftImage({ url: URL.createObjectURL(leftFile), file: leftFile });
-      setLeftStatus({ valid: true, reason: 'Standard Clinical Illumination & Contrast' });
-
-      setRightImage({ url: URL.createObjectURL(rightFile), file: rightFile });
-      setRightStatus({ valid: true, reason: 'Standard Clinical Illumination & Contrast' });
+      // Samples go through the same server-side check as any upload.
+      await handleImageSelect(leftFile, 'left');
+      await handleImageSelect(rightFile, 'right');
     } catch (e) {
       console.error('Error preloading samples:', e);
     }
   };
 
-  const canProceed = leftImage && rightImage;
+  // Both images must have passed the server-side quality check.
+  const canProceed = Boolean(leftImage && rightImage && leftStatus?.valid && rightStatus?.valid);
 
   const handleContinue = () => {
     if (!canProceed) return;
@@ -132,7 +131,7 @@ function Capture() {
                     <div className="dropzone-label">
                       {leftValidating ? 'Evaluating scan quality...' : 'Select or Drop Left Eye (OS)'}
                     </div>
-                    <div className="dropzone-hint">DICOM, PNG, or JPEG • Min 512×512</div>
+                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG</div>
                   </div>
                 )}
               </div>
@@ -141,10 +140,10 @@ function Capture() {
                 <div className="quality-card">
                   <div className="quality-header">
                     <span>Quality Index</span>
-                    <strong>{leftStatus.valid ? 'Optimal (Passed)' : 'Suboptimal'}</strong>
+                    <strong>{leftStatus.valid ? 'Passed' : leftStatus.unchecked ? 'Not checked' : 'Rejected'}</strong>
                   </div>
                   <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    {leftStatus.reason || 'Circular FOV verified. Macula & disc visible.'}
+                    {leftStatus.reason}
                   </p>
                 </div>
               )}
@@ -184,7 +183,7 @@ function Capture() {
                     <div className="dropzone-label">
                       {rightValidating ? 'Evaluating scan quality...' : 'Select or Drop Right Eye (OD)'}
                     </div>
-                    <div className="dropzone-hint">DICOM, PNG, or JPEG • Min 512×512</div>
+                    <div className="dropzone-hint">Colour fundus photo • PNG or JPEG</div>
                   </div>
                 )}
               </div>
@@ -193,10 +192,10 @@ function Capture() {
                 <div className="quality-card">
                   <div className="quality-header">
                     <span>Quality Index</span>
-                    <strong>{rightStatus.valid ? 'Optimal (Passed)' : 'Suboptimal'}</strong>
+                    <strong>{rightStatus.valid ? 'Passed' : rightStatus.unchecked ? 'Not checked' : 'Rejected'}</strong>
                   </div>
                   <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    {rightStatus.reason || 'Circular FOV verified. Macula & disc visible.'}
+                    {rightStatus.reason}
                   </p>
                 </div>
               )}
@@ -218,6 +217,11 @@ function Capture() {
               <span>Proceed to Patient Vitals</span>
               <span>→</span>
             </button>
+            {leftImage && rightImage && !canProceed && !leftValidating && !rightValidating && (
+              <p style={{ marginTop: '12px', fontSize: '13px', color: 'var(--amber-warning)' }}>
+                Both images must pass the quality check before analysis.
+              </p>
+            )}
           </div>
         </div>
       </div>

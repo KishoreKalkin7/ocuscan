@@ -235,9 +235,9 @@ function History() {
                         </span>
                       </td>
                       <td>
-                        <strong>{r.glaucoma_cdr || 0.40}</strong>
+                        <strong>{r.glaucoma_cdr ?? '—'}</strong>
                         <span style={{ fontSize: '11px', color: 'var(--text-dim)', marginLeft: '4px' }}>
-                          ({r.glaucoma_cdr >= 0.5 ? 'Elevated' : 'Normal'})
+                          ({r.glaucoma_cdr == null ? 'Not measured' : r.glaucoma_cdr >= 0.5 ? 'Elevated' : 'Normal'})
                         </span>
                       </td>
                       <td>

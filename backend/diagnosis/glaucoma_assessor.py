@@ -1,91 +1,151 @@
 import numpy as np
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+
 
 class GlaucomaAssessor:
     """
-    Comprehensive Glaucoma Suspect Evaluator.
-    Integrates Optic Disc & Cup structural parameters (CDR, VCDR, ISNT rule compliance),
-    neuroretinal rim asymmetry, and structural features to provide a clinical risk tier.
+    Glaucoma-suspect screen from optic nerve head measurements.
+
+    A single fundus photo can flag a *suspicious* optic disc for referral;
+    it cannot diagnose or stage glaucoma (that needs IOP, visual fields,
+    OCT and a clinician). So this returns at most "glaucoma suspect",
+    never a glaucoma stage or a treatment plan.
+
+    Thresholds (vertical cup-to-disc ratio, VCDR):
+      < 0.6        within normal range
+      0.6 - 0.7    borderline cupping (monitor; refer if ISNT also fails)
+      >= 0.7       glaucoma suspect (refer)
+    VCDR around 0.5 is common in healthy eyes, and the ISNT rule fails in
+    a large share of normal discs, so ISNT is only used as supporting
+    evidence, not on its own.
     """
+
+    VCDR_BORDERLINE = 0.6
+    VCDR_SUSPECT = 0.7
+
+    # ICD-10-CM 7th character for laterality: 1 right, 2 left, 9 unspecified
+    _LATERALITY = {"right": "1", "left": "2"}
 
     def __init__(self):
         pass
 
-    def evaluate(self, optic_disc_data: Dict[str, Any], ai_prob_glaucoma: float = None) -> Dict[str, Any]:
+    @staticmethod
+    def _first(data: Dict[str, Any], *keys):
+        """Return the first key present (accepts both segmentor and legacy names)."""
+        for k in keys:
+            if k in data and data[k] is not None:
+                return data[k]
+        return None
+
+    @staticmethod
+    def _isnt_violations(rim: Optional[Dict[str, float]]) -> int:
+        """Count broken steps in Inferior >= Superior >= Nasal >= Temporal."""
+        if not rim:
+            return 0
+        order = [rim.get("inferior", 0), rim.get("superior", 0),
+                 rim.get("nasal", 0), rim.get("temporal", 0)]
+        return sum(1 for a, b in zip(order, order[1:]) if a < b)
+
+    @staticmethod
+    def _rim_asymmetry(rim: Optional[Dict[str, float]]) -> float:
+        if not rim:
+            return 0.0
+        vals = list(rim.values())
+        return (max(vals) - min(vals)) / max(vals) if max(vals) > 0 else 0.0
+
+    def evaluate(self, optic_disc_data: Dict[str, Any],
+                 ai_prob_glaucoma: float = None,
+                 eye: str = None) -> Dict[str, Any]:
         """
-        Evaluates glaucoma risk from optic nerve head morphometrics.
-        
         Args:
             optic_disc_data: Output dictionary from OpticDiscSegmentor.
-            ai_prob_glaucoma: Optional deep learning probability output for glaucoma.
-            
-        Returns:
-            Dict containing CDR, ISNT compliance, Risk Score, Diagnosis Category, and ICD-10 code.
+            ai_prob_glaucoma: Reserved for a future trained classifier (unused).
+            eye: "left" or "right", for the ICD-10 laterality digit.
         """
-        cdr = optic_disc_data.get("cup_to_disc_ratio", 0.40)
-        vcdr = optic_disc_data.get("vertical_cdr", 0.40)
-        isnt_viol = optic_disc_data.get("isnt_rule_violations", 0)
-        isnt_compliant = optic_disc_data.get("isnt_rule_compliant", True)
-        rim_asymmetry = optic_disc_data.get("rim_asymmetry_index", 0.0)
-        disc_area = optic_disc_data.get("disc_area_px", 10000)
+        # The segmentor returns cdr / vcdr / isnt_compliant / rim_thickness.
+        # The old code read cup_to_disc_ratio / vertical_cdr, never found
+        # them, and silently used 0.40 for every patient.
+        cdr = self._first(optic_disc_data, "cdr", "cup_to_disc_ratio")
+        vcdr = self._first(optic_disc_data, "vcdr", "vertical_cdr",
+                           "vertical_cup_to_disc_ratio")
+        rim = optic_disc_data.get("rim_thickness")
+        isnt_compliant = self._first(optic_disc_data, "isnt_compliant",
+                                     "isnt_rule_compliant")
+        measurable = optic_disc_data.get("cdr_measurable",
+                                         cdr is not None and vcdr is not None)
+        isnt_viol = self._isnt_violations(rim)
+        rim_asymmetry = self._rim_asymmetry(rim)
+        lat = self._LATERALITY.get((eye or "").lower(), "9")
 
-        # Composite Glaucoma Risk Calculation (0.0 to 100.0)
-        cdr_score = max(0.0, (cdr - 0.4) / 0.4 * 40.0) if cdr > 0.4 else 0.0
-        vcdr_score = max(0.0, (vcdr - 0.4) / 0.4 * 30.0) if vcdr > 0.4 else 0.0
-        isnt_score = isnt_viol * 10.0
-        asym_score = min(20.0, rim_asymmetry * 50.0)
-
-        composite_risk = cdr_score + vcdr_score + isnt_score + asym_score
-
-        if ai_prob_glaucoma is not None:
-            composite_risk = (composite_risk * 0.5) + (ai_prob_glaucoma * 100.0 * 0.5)
-
-        composite_risk = float(np.clip(composite_risk, 0.0, 100.0))
-
-        # Risk Classification & Clinical Triage
-        if composite_risk < 20.0 and cdr < 0.50:
-            category = "Normal Optic Nerve Head"
-            risk_tier = "Low Risk"
-            icd10 = "H40.00"
-            confidence = 0.94
-            recommendation = "Standard annual glaucoma screening. Intraocular pressure (IOP) check advised."
-            urgency = "Routine"
-
-        elif composite_risk < 45.0 or (0.50 <= cdr < 0.65):
-            category = "Glaucoma Suspect (Mild / Physiological Cupping)"
-            risk_tier = "Moderate Risk"
-            icd10 = "H40.019"
-            confidence = 0.86
-            recommendation = "Obtain baseline Visual Field (Humphrey Perimetry) and OCT Retinal Nerve Fiber Layer (RNFL) scan. Re-evaluate IOP within 3 months."
-            urgency = "Moderate"
-
-        elif composite_risk < 75.0 or (0.65 <= cdr < 0.80) or isnt_viol >= 2:
-            category = "Moderate Open-Angle Glaucoma"
-            risk_tier = "High Risk"
-            icd10 = "H40.1192"
-            confidence = 0.89
-            recommendation = "Comprehensive glaucoma specialist evaluation within 2 weeks. Initiate IOP-lowering topical therapy (e.g. prostaglandin analogs) if IOP is elevated."
-            urgency = "Elevated"
-
-        else:
-            category = "Advanced / Severe Glaucomatous Optic Neuropathy"
-            risk_tier = "Critical Risk"
-            icd10 = "H40.1193"
-            confidence = 0.92
-            recommendation = "URGENT glaucoma specialist referral within 24-48 hours. High risk of irreversible visual field loss. Evaluate for laser trabeculoplasty or surgical intervention."
-            urgency = "Critical / Urgent"
-
-        return {
-            "cup_to_disc_ratio": round(cdr, 3),
-            "vertical_cup_to_disc_ratio": round(vcdr, 3),
+        base = {
+            "cup_to_disc_ratio": None if cdr is None else round(float(cdr), 3),
+            "vertical_cup_to_disc_ratio": None if vcdr is None else round(float(vcdr), 3),
             "isnt_rule_compliant": isnt_compliant,
             "isnt_violations_count": isnt_viol,
             "rim_asymmetry_index": round(rim_asymmetry, 3),
-            "composite_glaucoma_risk_score": round(composite_risk, 1),
-            "diagnosis_category": category,
-            "risk_tier": risk_tier,
-            "icd10_code": icd10,
-            "confidence": confidence,
-            "clinical_urgency": urgency,
-            "recommendation": recommendation
+            "rim_thickness": rim,
+            # No calibrated model behind this rule, so no confidence number.
+            "confidence": None,
+            "confidence_note": "Rule-based screen from automated disc/cup measurements; not a calibrated probability.",
+            "eye_assessed": eye,
         }
+
+        if not measurable or vcdr is None:
+            reason = optic_disc_data.get("failure_reason") or "Optic disc not reliably detected."
+            return {**base,
+                    "measurable": False,
+                    "composite_glaucoma_risk_score": None,
+                    "diagnosis_category": "Not assessable",
+                    "risk_tier": "Indeterminate",
+                    "icd10_code": None,
+                    "icd10_note": "No code: optic nerve could not be assessed on this image.",
+                    "clinical_urgency": "Image review needed",
+                    "urgency_level": 1,
+                    "recommendation": f"{reason} Retake the photo or assess the optic nerve clinically."}
+
+        vcdr = float(vcdr)
+        # 0-100 score for display/sorting only (VCDR-driven, ISNT supportive)
+        score = float(np.clip((vcdr - 0.3) / 0.5 * 80.0, 0, 80)
+                      + min(isnt_viol, 2) * 5 + min(rim_asymmetry, 1.0) * 10)
+        score = float(np.clip(score, 0, 100))
+
+        if vcdr >= self.VCDR_SUSPECT:
+            category = "Glaucoma suspect (large cup-to-disc ratio)"
+            tier = "High Risk"
+            icd10 = f"H40.02{lat}"  # open angle with borderline findings, high risk
+            urgency, level = "Refer (within 4-6 weeks)", 2
+            rec = ("Refer to an ophthalmologist for a glaucoma work-up: intraocular pressure, "
+                   "gonioscopy, visual field test and OCT of the nerve fibre layer.")
+        elif vcdr >= self.VCDR_BORDERLINE and isnt_viol >= 1:
+            category = "Glaucoma suspect (borderline cupping with ISNT rule not followed)"
+            tier = "Moderate Risk"
+            icd10 = f"H40.01{lat}"  # open angle with borderline findings, low risk
+            urgency, level = "Refer (routine, within 3 months)", 2
+            rec = ("Routine ophthalmology referral: measure intraocular pressure and obtain a "
+                   "baseline visual field and OCT.")
+        elif vcdr >= self.VCDR_BORDERLINE:
+            category = "Borderline cupping"
+            tier = "Low-Moderate Risk"
+            icd10 = None
+            urgency, level = "Monitor (re-screen in 12 months)", 1
+            rec = ("Cupping at the upper end of normal. Re-screen in 12 months, sooner if there "
+                   "is a family history of glaucoma or raised eye pressure.")
+        else:
+            category = "No suspicious cupping"
+            tier = "Low Risk"
+            icd10 = None
+            urgency, level = "Routine", 0
+            rec = "Optic disc cupping within the normal range. Routine screening."
+
+        return {**base,
+                "measurable": True,
+                "composite_glaucoma_risk_score": round(score, 1),
+                "diagnosis_category": category,
+                "risk_tier": tier,
+                "icd10_code": icd10,
+                "icd10_note": (None if icd10 else "No code: no glaucoma-suspect finding.")
+                              if lat != "9" or icd10 is None
+                              else "Eye not specified; laterality digit 9 used.",
+                "clinical_urgency": urgency,
+                "urgency_level": level,
+                "recommendation": rec}

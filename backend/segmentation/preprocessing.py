@@ -47,6 +47,16 @@ class RetinalPreprocessor:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         # Gaussian blur to smooth noise in dark regions
         blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+        # Adapt the cut-off to the surround: some cameras/JPEG exports lift
+        # the black border well above 15, which made the whole frame "retina".
+        h, w = gray.shape
+        c = max(4, min(h, w) // 20)
+        corners = np.concatenate([blurred[:c, :c].ravel(), blurred[:c, -c:].ravel(),
+                                  blurred[-c:, :c].ravel(), blurred[-c:, -c:].ravel()])
+        surround = float(np.median(corners))
+        centre = float(np.median(blurred[h // 4:3 * h // 4, w // 4:3 * w // 4]))
+        if centre > surround:
+            threshold = max(threshold, surround + max(10.0, 0.25 * (centre - surround)))
         _, mask = cv2.threshold(blurred, threshold, 255, cv2.THRESH_BINARY)
 
         # Morphological closing to fill small holes
@@ -63,6 +73,101 @@ class RetinalPreprocessor:
             cv2.drawContours(mask, [largest], -1, 255, -1)
 
         return (mask > 0).astype(np.uint8)
+
+    @staticmethod
+    def fov_geometry(fov_mask: np.ndarray) -> dict:
+        """
+        Centre and diameter of the field of view (FOV).
+        Sizes elsewhere (expected disc diameter, lesion size limits) are
+        expressed relative to this diameter so they hold at any resolution.
+        """
+        ys, xs = np.nonzero(fov_mask)
+        if len(xs) == 0:
+            h, w = fov_mask.shape[:2]
+            return {"cx": w / 2.0, "cy": h / 2.0, "diameter": float(min(h, w))}
+        # Area-equivalent diameter is robust to the flat top/bottom edges
+        # that many fundus cameras crop off.
+        diameter = 2.0 * np.sqrt(len(xs) / np.pi)
+        return {"cx": float(xs.mean()), "cy": float(ys.mean()),
+                "diameter": float(diameter)}
+
+    @staticmethod
+    def unletterbox(mask: np.ndarray, scale_info: dict,
+                    out_hw: tuple) -> np.ndarray:
+        """
+        Map a mask computed on the padded square canvas back onto an image
+        of size out_hw (H, W): crop away the padding first, then resize.
+        Stretching the whole padded square (the old behaviour) shifted every
+        overlay and exclusion mask on non-square photos.
+        """
+        y0, x0 = scale_info["y_offset"], scale_info["x_offset"]
+        nh, nw = scale_info["new_h"], scale_info["new_w"]
+        cropped = mask[y0:y0 + nh, x0:x0 + nw].astype(np.uint8)
+        return cv2.resize(cropped, (out_hw[1], out_hw[0]),
+                          interpolation=cv2.INTER_NEAREST)
+
+    @staticmethod
+    def locate_optic_disc(image_bgr: np.ndarray, fov_mask: np.ndarray) -> dict:
+        """
+        Find the optic disc centre as the brightest large blob inside the
+        retina. The disc is roughly 1/7 of the FOV diameter on a 45-degree
+        photo, so the image is blurred at that scale first: small bright
+        lesions (exudates) and reflexes cannot win at that blur level.
+
+        Returns centre (x, y), expected disc diameter in px, and a
+        prominence score (how much brighter the peak is than the retina,
+        in robust standard deviations). Low prominence = disc not visible.
+        """
+        geo = RetinalPreprocessor.fov_geometry(fov_mask)
+        dd = geo["diameter"] / 7.0
+        # Red and green both peak at the disc; blue is mostly noise.
+        lum = (0.5 * image_bgr[:, :, 2].astype(np.float32) +
+               0.5 * image_bgr[:, :, 1].astype(np.float32))
+        inner = cv2.erode(fov_mask.astype(np.uint8),
+                          cv2.getStructuringElement(
+                              cv2.MORPH_ELLIPSE,
+                              (int(dd * 0.6) | 1, int(dd * 0.6) | 1)))
+        if inner.sum() == 0:
+            inner = fov_mask.astype(np.uint8)
+        fill = float(np.median(lum[inner > 0]))
+        lum_f = np.where(inner > 0, lum, fill)
+        sigma = max(dd / 4.0, 1.0)
+        blurred = cv2.GaussianBlur(lum_f, (0, 0), sigma)
+        blurred[inner == 0] = blurred[inner > 0].min()
+        _, _, _, max_loc = cv2.minMaxLoc(blurred)
+        vals = blurred[inner > 0]
+        med = float(np.median(vals))
+        mad = float(np.median(np.abs(vals - med))) + 1e-6
+        prominence = (float(blurred[max_loc[1], max_loc[0]]) - med) / (1.4826 * mad)
+        return {"center": (int(max_loc[0]), int(max_loc[1])),
+                "expected_diameter": float(dd),
+                "prominence": float(prominence)}
+
+    @staticmethod
+    def locate_fovea(image_bgr: np.ndarray, fov_mask: np.ndarray,
+                     disc_center: tuple, disc_diameter: float) -> dict:
+        """
+        Find the fovea: the darkest region about 2-3 disc diameters from the
+        disc, roughly level with it. Used to (a) stop the normal dark macula
+        being counted as a haemorrhage and (b) tell nasal from temporal
+        without trusting the left/right label on the upload.
+        """
+        green = image_bgr[:, :, 1].astype(np.float32)
+        fill = float(np.median(green[fov_mask > 0])) if fov_mask.sum() else 0.0
+        green_f = np.where(fov_mask > 0, green, fill)
+        blurred = cv2.GaussianBlur(green_f, (0, 0), max(disc_diameter / 3.0, 1.0))
+        h, w = green.shape
+        yy, xx = np.mgrid[0:h, 0:w]
+        dx = xx - disc_center[0]
+        dy = yy - disc_center[1]
+        dist = np.sqrt(dx ** 2 + dy ** 2)
+        band = ((dist > 1.8 * disc_diameter) & (dist < 3.4 * disc_diameter) &
+                (np.abs(dy) < 1.0 * disc_diameter) & (fov_mask > 0))
+        if band.sum() == 0:
+            return {"center": None, "found": False}
+        cand = np.where(band, blurred, np.inf)
+        y, x = np.unravel_index(np.argmin(cand), cand.shape)
+        return {"center": (int(x), int(y)), "found": True}
 
     @staticmethod
     def extract_green_channel(image: np.ndarray) -> np.ndarray:

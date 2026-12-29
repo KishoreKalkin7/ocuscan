@@ -178,6 +178,29 @@ Once `backend/venv` and `frontend/ocuscan-app/node_modules` are installed, Windo
 
 ---
 
+## Running the Tests
+
+```bash
+# Backend (from backend/)
+pip install pytest httpx
+pytest -q tests
+
+# Frontend (from frontend/ocuscan-app/)
+CI=true npm test
+```
+
+The backend tests use the bundled sample images. The "DR" samples are the healthy photo with lesions painted on, so the difference between the two pairs gives exact lesion positions for checking the detector.
+
+## Clinical Logic Notes
+
+- **DR grading** follows the International Clinical DR (ICDR) scale from detected lesion types. Proliferative DR, venous beading, IRMA and macular oedema are not detected, so the tool never reports grade 4, and severe NPDR uses a single-photo approximation of the 4-2-1 rule.
+- **Glaucoma** output is limited to "glaucoma suspect" screening from the measured vertical cup-to-disc ratio. If the optic disc cannot be measured, the result is "Not assessable", not "Normal".
+- **ICD-10 codes** are suggestions. Diabetic retinopathy codes (E10/E11.3x) are only given when the patient is recorded as diabetic and the diabetes type is known.
+- **No confidence percentages** are shown for the rule-based grades: none of them comes from a calibrated model.
+- Lesion, optic disc and image-quality checks are classical image processing. They should be replaced by trained, validated models before any clinical use.
+
+---
+
 ## Pitch Presentation Shortcuts
 
 The application includes built-in quick presets designed for live medical presentations:

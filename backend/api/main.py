@@ -101,7 +101,9 @@ async def predict(
     diabetes: bool = Form(False),
     height: float = Form(None),
     weight: float = Form(None),
-    blood_pressure: str = Form(None)
+    blood_pressure: str = Form(None),
+    diabetes_type: str = Form("unknown"),
+    patient_id: str = Form(None)
 ):
     try:
         # 1. Read image streams
@@ -124,12 +126,14 @@ async def predict(
             )
 
         # 3. Computer Vision, Segmentation & Morphometrics (Primary Left Eye)
-        # Decode BGR image for OpenCV processing
+        # Decode BGR image for OpenCV processing. Never substitute a
+        # placeholder: a black image would still be "diagnosed".
         nparr = np.frombuffer(left_bytes, np.uint8)
         img_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         if img_bgr is None:
-            # Fallback placeholder if decode fails
-            img_bgr = np.zeros((512, 512, 3), dtype=np.uint8)
+            return JSONResponse(status_code=422,
+                                content={"error": "Left Eye: image could not be decoded."})
+        analysed_eye = "left"
 
         # Standardize working resolution for smooth processing
         h_orig, w_orig = img_bgr.shape[:2]
@@ -149,10 +153,18 @@ async def predict(
 
         # B. Optic Disc & Cup Segmentation (CDR, ISNT rule)
         od_res = optic_disc_segmentor.segment(cv_bytes)
-        disc_mask = od_res.get("disc_mask")
 
         # C. Multi-Lesion Detection (MAs, HEs, EXs, CWS)
-        lesion_res = lesion_detector.detect_lesions(img_bgr_cv, vessel_mask, disc_mask)
+        # Masks/points in the working image's own coordinates (padding
+        # removed), so exclusions line up with the photo.
+        lesion_res = lesion_detector.detect_lesions(
+            img_bgr_cv,
+            vessel_mask=v_res.get("binary_mask_full"),
+            disc_mask=od_res.get("disc_mask_full") if od_res.get("disc_found") else None,
+            disc_center=od_res.get("disc_center_full"),
+            fovea_center=od_res.get("fovea_center_full"),
+            disc_diameter=od_res.get("disc_diameter_full") if od_res.get("disc_found") else None,
+        )
 
         # D. Vascular Morphometrics
         tort_res = tortuosity_analyzer.analyze(vessel_mask, skeleton)
@@ -184,41 +196,39 @@ async def predict(
         }
 
         # 5. Clinical Diagnostic Grading
-        # Diabetic Retinopathy (ETDRS 0-4)
-        dr_res = dr_grader.grade(lesion_res, morph_combined)
+        # Diabetic Retinopathy (ICDR 0-3; PDR is not detectable here)
+        dr_res = dr_grader.grade(lesion_res, morph_combined, diabetes=diabetes,
+                                 diabetes_type=diabetes_type, eye=analysed_eye)
 
-        # Glaucoma Suspect Evaluation
-        glaucoma_res = glaucoma_assessor.evaluate(od_res)
+        # Glaucoma Suspect Evaluation (reads the segmentor's real cdr/vcdr)
+        glaucoma_res = glaucoma_assessor.evaluate(od_res, eye=analysed_eye)
 
         # Hypertensive Retinopathy (KWB I-IV)
         htn_res = hypertensive_grader.grade(tort_res, bif_res, lesion_res, od_res)
 
         # 6. Overall Clinical Triage Status
-        # Determine highest urgency across all specialties
-        urgencies = [
-            dr_res.get("clinical_urgency", "Routine"),
-            glaucoma_res.get("clinical_urgency", "Routine"),
-            htn_res.get("clinical_urgency", "Routine"),
-            "High Risk" if ai_res["heart_risk"]["label"] == "HIGH" or ai_res["kidney_risk"]["label"] == "HIGH" else "Routine"
-        ]
-        
-        if any("Critical" in u or "EMERGENCY" in u for u in urgencies):
-            overall_triage = "CRITICAL / EMERGENCY ACTION"
-            triage_badge = "CRITICAL"
-        elif any("High" in u or "Elevated" in u for u in urgencies):
-            overall_triage = "PRIORITY CLINICAL EVALUATION"
-            triage_badge = "HIGH PRIORITY"
-        elif any("Moderate" in u for u in urgencies):
-            overall_triage = "MONITORING RECOMMENDED"
-            triage_badge = "MODERATE"
-        else:
-            overall_triage = "ROUTINE ANNUAL SCREENING"
-            triage_badge = "NORMAL"
+        # Highest numeric urgency across specialties:
+        # 0 routine, 1 monitor/review, 2 refer, 3 urgent, 4 emergency.
+        systemic_level = 3 if (ai_res["heart_risk"]["label"] == "HIGH" or
+                               ai_res["kidney_risk"]["label"] == "HIGH") else 0
+        level = max(dr_res.get("urgency_level", 0),
+                    glaucoma_res.get("urgency_level", 0),
+                    htn_res.get("urgency_level", 0),
+                    systemic_level)
+        overall_triage, triage_badge = {
+            4: ("CRITICAL / EMERGENCY ACTION", "CRITICAL"),
+            3: ("PRIORITY CLINICAL EVALUATION", "HIGH PRIORITY"),
+            2: ("SPECIALIST REFERRAL RECOMMENDED", "MODERATE"),
+            1: ("MONITORING / IMAGE REVIEW RECOMMENDED", "MODERATE"),
+            0: ("ROUTINE ANNUAL SCREENING", "NORMAL"),
+        }[level]
 
         # 7. Format Biomarkers Table with Reference Ranges
-        cdr_val = od_res.get("cdr", 0.38)
-        vcdr_val = od_res.get("vcdr", 0.40)
-        avr_val = htn_res.get("estimated_avr_ratio", 0.68)
+        # No made-up defaults: an unmeasured value is reported as such.
+        cdr_val = od_res.get("cdr")
+        vcdr_val = od_res.get("vcdr")
+        not_measured = "Not measurable"
+        avr_val = htn_res.get("estimated_avr_ratio")
         frac_val = fractal_res.get("fractal_dimension", 1.42)
         tort_val = tort_res.get("mean_arc_to_chord_ratio", 1.06)
 
@@ -226,25 +236,27 @@ async def predict(
             {
                 "parameter": "Cup-to-Disc Ratio (CDR)",
                 "category": "Glaucoma Biomarker",
-                "value": f"{round(cdr_val, 2)}",
+                "value": f"{round(cdr_val, 2)}" if cdr_val is not None else not_measured,
                 "reference_range": "< 0.50",
-                "status": "Elevated" if cdr_val >= 0.50 else "Normal",
+                "status": not_measured if cdr_val is None else ("Elevated" if cdr_val >= 0.50 else "Normal"),
                 "significance": "Optic nerve cupping and loss of neuroretinal rim tissue"
             },
             {
                 "parameter": "Vertical CDR (VCDR)",
                 "category": "Glaucoma Biomarker",
-                "value": f"{round(vcdr_val, 2)}",
-                "reference_range": "< 0.50",
-                "status": "Suspicious" if vcdr_val >= 0.60 else ("Elevated" if vcdr_val >= 0.50 else "Normal"),
+                "value": f"{round(vcdr_val, 2)}" if vcdr_val is not None else not_measured,
+                "reference_range": "< 0.60",
+                "status": not_measured if vcdr_val is None else (
+                    "Suspicious" if vcdr_val >= 0.70 else ("Borderline" if vcdr_val >= 0.60 else "Normal")),
                 "significance": "Vertical neuroretinal rim thinning (ISNT rule violation indicator)"
             },
             {
                 "parameter": "Arteriole-to-Venule Ratio (AVR)",
                 "category": "Hypertension & Stroke Biomarker",
-                "value": f"{round(avr_val, 2)}",
+                "value": f"{round(avr_val, 2)}" if avr_val is not None else "Not measured",
                 "reference_range": "0.67 - 0.75",
-                "status": "Severe Attenuation" if avr_val < 0.55 else ("Moderate Narrowing" if avr_val < 0.65 else "Normal"),
+                "status": "Not measured" if avr_val is None else (
+                    "Severe Attenuation" if avr_val < 0.55 else ("Moderate Narrowing" if avr_val < 0.65 else "Normal")),
                 "significance": "Generalized retinal arteriolar narrowing reflecting systemic vascular remodeling"
             },
             {
@@ -311,7 +323,10 @@ async def predict(
                 "diabetes": diabetes,
                 "height": height,
                 "weight": weight,
-                "blood_pressure": blood_pressure
+                "blood_pressure": blood_pressure,
+                "diabetes_type": diabetes_type if diabetes else None,
+                "patientId": patient_id,
+                "analysed_eye": analysed_eye
             }
         }
 

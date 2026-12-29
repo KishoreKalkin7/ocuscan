@@ -36,9 +36,11 @@ class HypertensiveRetinopathyGrader:
         cws_count = lesion_data.get("cotton_wool_spots_count", 0)
         ex_count = lesion_data.get("hard_exudates_count", 0)
 
-        # Estimate Arteriole-to-Venule Ratio (AVR) placeholder (Normal AVR: 0.67 to 0.75)
-        # Reduced AVR (< 0.50) signifies severe arteriolar narrowing
-        avr_estimated = round(max(0.40, 0.70 - (tort_ratio - 1.0) * 0.8), 2)
+        # Arteriole-to-venule ratio needs arteries and veins to be told apart
+        # and their calibres measured. This pipeline does neither, so the
+        # ratio is NOT reported. (It used to be computed from tortuosity,
+        # which made healthy eyes "Grade II".)
+        avr_estimated = None
 
         # Detect potential Papilledema indicators (optic disc margin blur / elevation)
         disc_swelling = False
@@ -48,52 +50,42 @@ class HypertensiveRetinopathyGrader:
         # KWB Classification Rules
         if he_count > 0 and cws_count > 0 and disc_swelling:
             grade = 4
+            urgency_level = 4
             stage = "Grade IV Hypertensive Retinopathy (Malignant Hypertension)"
             icd10 = "H35.034"
             cardio_risk = "CRITICAL / Malignant Hypertensive Crisis. High risk of hypertensive encephalopathy, acute stroke, or renal failure."
             urgency = "EMERGENCY (Immediate ER / ICU evaluation for parenteral BP reduction)"
             recommendation = "Immediate transfer to Emergency Department for controlled systemic blood pressure management."
 
-        elif (he_count >= 2 or cws_count >= 1 or ex_count >= 3) and (tort_ratio > 1.15 or avr_estimated < 0.55):
+        elif (he_count >= 2 or cws_count >= 1 or ex_count >= 3) and tort_ratio > 1.15:
             grade = 3
+            urgency_level = 3
             stage = "Grade III Hypertensive Retinopathy (Severe Microvascular Damage)"
             icd10 = "H35.033"
             cardio_risk = "HIGH CARDIOVASCULAR RISK. Associated with end-organ hypertensive injury (left ventricular hypertrophy, nephropathy)."
             urgency = "High Risk (Same-day medical evaluation)"
             recommendation = "Same-day internal medicine / cardiology consultation. Antihypertensive therapy adjustment required."
 
-        elif tort_ratio > 1.08 or "Obtuse" in angle_status or avr_estimated < 0.62:
-            grade = 2
-            stage = "Grade II Hypertensive Retinopathy (Focal Arteriolar Narrowing & AV Nicking)"
-            icd10 = "H35.032"
-            cardio_risk = "MODERATE CARDIOVASCULAR RISK. Sustained systemic hypertension present."
-            urgency = "Moderate (1-2 weeks)"
-            recommendation = "Primary care / cardiology follow-up within 1-2 weeks for 24-hour ambulatory BP monitoring."
-
-        elif tort_ratio > 1.03 or avr_estimated < 0.67:
-            grade = 1
-            stage = "Grade I Hypertensive Retinopathy (Mild Arteriolar Attenuation / Copper Wiring)"
-            icd10 = "H35.031"
-            cardio_risk = "MILD CARDIOVASCULAR RISK. Early microvascular hypertensive remodeling."
-            urgency = "Routine"
-            recommendation = "Routine primary care BP check. Lifestyle modifications and dietary sodium reduction."
-
         else:
             grade = 0
-            stage = "No Hypertensive Retinopathy Signs"
-            icd10 = "Z82.49"
-            cardio_risk = "LOW / NORMAL Microvascular Status."
+            urgency_level = 0
+            stage = "No advanced hypertensive retinopathy signs (grades I-II not assessed)"
+            icd10 = None
+            cardio_risk = ("No haemorrhage/exudate pattern of grade III-IV. Early signs (arteriolar "
+                           "narrowing, AV nicking) need measured vessel calibres and are not assessed.")
             urgency = "Routine"
-            recommendation = "Maintain regular cardiovascular health screenings."
+            recommendation = "Use measured blood pressure for hypertension management; routine screening."
 
         return {
             "kwb_grade": grade,
             "stage_name": stage,
             "kwb_stage_name": stage,
             "estimated_avr_ratio": avr_estimated,
+            "avr_note": "Not measured: artery/vein classification is not implemented.",
             "icd10_code": icd10,
             "cardiovascular_risk_summary": cardio_risk,
             "clinical_urgency": urgency,
+            "urgency_level": urgency_level,
             "recommendation": recommendation,
             "microvascular_markers": {
                 "vessel_tortuosity_ratio": round(tort_ratio, 4),

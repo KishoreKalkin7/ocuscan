@@ -28,6 +28,7 @@ function Landing() {
         alcohol: 'occasional',
         family_history: true,
         diabetes: true,
+        diabetes_type: 'type2',
         height: 174,
         weight: 84,
         blood_pressure: '142/88'

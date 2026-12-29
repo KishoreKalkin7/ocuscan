@@ -1,198 +1,147 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { runPredictPipeline } from '../services/api';
 import ClinicalNavbar from '../components/ClinicalNavbar';
 import './Pages.css';
 
+const STEPS = [
+  'Image quality checks & contrast enhancement',
+  'Segmenting retinal vessels',
+  'Optic disc & cup detection (CDR & ISNT rule)',
+  'Lesion detection (microaneurysms, haemorrhages, exudates)',
+  'Vessel tortuosity & fractal dimension',
+  'Risk model & clinical grading',
+];
+
+/**
+ * Turn an API failure into a message a clinician can act on.
+ * Never substitute a result: a failed analysis must look like a failure.
+ */
+function describeError(error) {
+  const status = error?.response?.status;
+  const serverMessage = error?.response?.data?.error;
+  if (status === 422) {
+    return {
+      title: 'Image rejected',
+      message: serverMessage || 'One of the images did not pass the quality checks.',
+      hint: 'Go back and upload a clear, uncropped colour fundus photo for each eye.',
+    };
+  }
+  if (status) {
+    return {
+      title: 'Analysis failed',
+      message: serverMessage || `The server returned an error (HTTP ${status}).`,
+      hint: 'No result has been produced. Try again, or contact support if it keeps failing.',
+    };
+  }
+  if (error?.code === 'ECONNABORTED') {
+    return {
+      title: 'Analysis timed out',
+      message: 'The server did not respond in time.',
+      hint: 'No result has been produced. Try again.',
+    };
+  }
+  return {
+    title: 'Cannot reach the OcuScan server',
+    message: error?.message || 'Network error.',
+    hint: 'No result has been produced. Check that the backend is running, then try again.',
+  };
+}
+
 function Analysing() {
   const navigate = useNavigate();
-  const [telemetry, setTelemetry] = useState([
-    { text: 'Aperture validation & CLAHE contrast enhancement', status: 'running' },
-    { text: 'Segmenting retinal microvasculature & skeletonization', status: 'pending' },
-    { text: 'Optic Disc & Cup boundary detection (CDR & ISNT rule)', status: 'pending' },
-    { text: 'Multi-Lesion scanning (Microaneurysms, Hemorrhages, Exudates)', status: 'pending' },
-    { text: 'Box-counting fractal dimension (Df) & vessel tortuosity', status: 'pending' },
-    { text: 'Multimodal EfficientNet-B4 neural fusion & ETDRS clinical grading', status: 'pending' },
-  ]);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [failure, setFailure] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const timer = useRef(null);
 
   useEffect(() => {
-    runDiagnosticPipeline();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const form = window.ocuScanFormData;
+    const left = window.leftEyeFile;
+    const right = window.rightEyeFile;
 
-  const updateTelemetry = (index, status) => {
-    setTelemetry((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, status } : item))
-    );
-  };
-
-  const runDiagnosticPipeline = async () => {
-    const form = window.ocuScanFormData || {
-      age: 58,
-      gender: 'male',
-      smoking: 'former',
-      alcohol: 'occasional',
-      family_history: true,
-      diabetes: true,
-      height: 174,
-      weight: 84,
-      blood_pressure: '142/88'
-    };
-
-    try {
-      const formData = new FormData();
-
-      // Ensure bilateral eye scans exist, auto-fetching reference samples if directly tested
-      let left = window.leftEyeFile;
-      let right = window.rightEyeFile;
-
-      if (!left) {
-        const leftResp = await fetch('/samples/sample_dr_left.png');
-        const leftBlob = await leftResp.blob();
-        left = new File([leftBlob], 'sample_dr_left.png', { type: 'image/png' });
-        window.leftEyeFile = left;
-      }
-
-      if (!right) {
-        const rightResp = await fetch('/samples/sample_dr_right.png');
-        const rightBlob = await rightResp.blob();
-        right = new File([rightBlob], 'sample_dr_right.png', { type: 'image/png' });
-        window.rightEyeFile = right;
-      }
-
-      formData.append('left_eye', left);
-      formData.append('right_eye', right);
-
-      formData.append('age', form.age);
-      formData.append('gender', form.gender);
-      formData.append('smoking', form.smoking);
-      formData.append('alcohol', form.alcohol);
-      formData.append('family_history', form.family_history);
-      formData.append('diabetes', form.diabetes);
-      if (form.height) formData.append('height', form.height);
-      if (form.weight) formData.append('weight', form.weight);
-      if (form.blood_pressure) formData.append('blood_pressure', form.blood_pressure);
-
-      // Telemetry step progressions
-      setTimeout(() => {
-        updateTelemetry(0, 'done');
-        updateTelemetry(1, 'running');
-      }, 500);
-
-      setTimeout(() => {
-        updateTelemetry(1, 'done');
-        updateTelemetry(2, 'running');
-      }, 1000);
-
-      setTimeout(() => {
-        updateTelemetry(2, 'done');
-        updateTelemetry(3, 'running');
-      }, 1500);
-
-      setTimeout(() => {
-        updateTelemetry(3, 'done');
-        updateTelemetry(4, 'running');
-      }, 2000);
-
-      setTimeout(() => {
-        updateTelemetry(4, 'done');
-        updateTelemetry(5, 'running');
-      }, 2500);
-
-      // Call API through centralized production-ready client
-      const resultData = await runPredictPipeline(formData);
-
-      updateTelemetry(5, 'done');
-      window.ocuScanResults = resultData;
-      setTimeout(() => navigate('/results'), 800);
-
-    } catch (error) {
-      console.warn('API connection issue or timeout. Using pitch-safe clinical fallback:', error);
-      // Fallback pitch data ensuring the presentation never breaks
-      updateTelemetry(5, 'done');
-      
-      const fallbackResult = {
-        triage_summary: {
-          overall_status: 'PRIORITY CLINICAL EVALUATION',
-          badge: 'HIGH PRIORITY',
-          timestamp: new Date().toISOString()
-        },
-        systemic_risk: {
-          heart_risk: {
-            score: 64.2,
-            label: 'MEDIUM',
-            explanation: 'Vascular caliber variation and arteriolar narrowing indicate moderate cardiovascular stress. Cardiology consultation advised.',
-            gradcam: null
-          },
-          kidney_risk: {
-            score: 52.8,
-            label: 'MEDIUM',
-            explanation: 'Early microvascular rarefaction patterns detected consistent with microalbuminuria or diabetic microangiopathy.',
-            gradcam: null
-          }
-        },
-        ophthalmic_diagnoses: {
-          diabetic_retinopathy: {
-            dr_grade: 2,
-            dr_stage_name: 'Moderate Non-Proliferative Diabetic Retinopathy (NPDR)',
-            icd10_code: 'E11.339',
-            risk_score_numeric: 42.5,
-            confidence: 0.91,
-            clinical_urgency: 'Elevated (3-6 Months)',
-            recommendation: 'Comprehensive ophthalmic exam within 3 months. Macular OCT advised to rule out diabetic macular edema.'
-          },
-          glaucoma: {
-            diagnosis_category: 'Glaucoma Suspect (Physiological Cupping)',
-            risk_tier: 'Moderate Risk',
-            cup_to_disc_ratio: 0.54,
-            vertical_cup_to_disc_ratio: 0.58,
-            isnt_rule_compliant: false,
-            isnt_violations_count: 1,
-            icd10_code: 'H40.019',
-            confidence: 0.88,
-            clinical_urgency: 'Moderate Priority',
-            recommendation: 'Obtain baseline Humphrey 24-2 Visual Field and RNFL OCT scan. Re-evaluate intraocular pressure (IOP).'
-          },
-          hypertensive_retinopathy: {
-            kwb_grade: 2,
-            stage_name: 'Grade II Hypertensive Retinopathy (Focal Arteriolar Narrowing & AV Nicking)',
-            estimated_avr_ratio: 0.58,
-            icd10_code: 'H35.032',
-            cardiovascular_risk_summary: 'MODERATE CARDIOVASCULAR RISK. Sustained arteriolar wall thickening and AV crossing changes.',
-            clinical_urgency: 'Moderate (1-2 weeks)',
-            recommendation: 'Primary care / cardiology follow-up within 1-2 weeks for 24-hour ambulatory blood pressure monitoring.'
-          }
-        },
-        lesion_breakdown: {
-          microaneurysms_count: 7,
-          hemorrhages_count: 3,
-          hard_exudates_count: 5,
-          cotton_wool_spots_count: 1,
-          total_lesion_count: 16
-        },
-        biomarkers: [
-          { parameter: 'Cup-to-Disc Ratio (CDR)', category: 'Glaucoma', value: '0.54', reference_range: '< 0.50', status: 'Elevated', significance: 'Enlarged optic cup requiring baseline visual field assessment' },
-          { parameter: 'Vertical CDR (VCDR)', category: 'Glaucoma', value: '0.58', reference_range: '< 0.50', status: 'Suspicious', significance: 'Vertical neuroretinal rim thinning (ISNT rule violation)' },
-          { parameter: 'Arteriole-to-Venule Ratio (AVR)', category: 'Hypertension', value: '0.58', reference_range: '0.67 - 0.75', status: 'Moderate Narrowing', significance: 'Generalized arteriolar attenuation secondary to chronic hypertension' },
-          { parameter: 'Vascular Fractal Dimension (Df)', category: 'Complexity', value: '1.412', reference_range: '1.40 - 1.50', status: 'Normal Complexity', significance: 'Minkowski-Bouligand branching integrity' },
-          { parameter: 'Mean Vessel Tortuosity', category: 'Hemodynamics', value: '1.084', reference_range: '< 1.12', status: 'Normal', significance: 'Arc-to-chord vascular curvature within clinical limits' },
-          { parameter: 'Total Retinal Lesions', category: 'Retinal Pathology', value: '16 detected', reference_range: '0 lesions', status: 'Pathological', significance: 'MAs: 7 | HEs: 3 | Hard Exudates: 5 | Cotton Wool Spots: 1' }
-        ],
-        visual_layers: {
-          raw_fundus: '/samples/sample_dr_left.png',
-          gradcam_heart: '/samples/sample_dr_left.png',
-          gradcam_kidney: '/samples/sample_dr_left.png',
-          vessel_overlay: '/samples/sample_dr_left.png',
-          optic_disc_overlay: '/samples/sample_dr_left.png',
-          lesion_overlay: '/samples/sample_dr_left.png'
-        },
-        metadata: form
-      };
-
-      window.ocuScanResults = fallbackResult;
-      setTimeout(() => navigate('/results'), 800);
+    // Opening this page directly (or after a refresh) used to quietly run
+    // the bundled DR sample images. Send the user back to choose images.
+    if (!form || !left || !right) {
+      navigate('/capture', { replace: true });
+      return undefined;
     }
-  };
+
+    let cancelled = false;
+    setFailure(null);
+    setStepIndex(0);
+
+    // Progress indicator only: steps advance on a timer while the single
+    // backend request runs; they are not individual server events.
+    timer.current = setInterval(() => {
+      setStepIndex((i) => Math.min(i + 1, STEPS.length - 1));
+    }, 700);
+
+    const formData = new FormData();
+    formData.append('left_eye', left);
+    formData.append('right_eye', right);
+    formData.append('age', form.age);
+    formData.append('gender', form.gender);
+    formData.append('smoking', form.smoking);
+    formData.append('alcohol', form.alcohol);
+    formData.append('family_history', form.family_history);
+    formData.append('diabetes', form.diabetes);
+    formData.append('diabetes_type', form.diabetes ? (form.diabetes_type || 'unknown') : 'unknown');
+    if (form.patientId) formData.append('patient_id', form.patientId);
+    if (form.height) formData.append('height', form.height);
+    if (form.weight) formData.append('weight', form.weight);
+    if (form.blood_pressure) formData.append('blood_pressure', form.blood_pressure);
+
+    // Deferred by one tick: React StrictMode mounts effects twice in
+    // development, and the first (immediately cleaned-up) run must not send
+    // a request, or every scan is analysed and saved twice.
+    const start = setTimeout(() => runPredictPipeline(formData)
+      .then((resultData) => {
+        if (cancelled) return;
+        clearInterval(timer.current);
+        setStepIndex(STEPS.length);
+        window.ocuScanResults = resultData;
+        setTimeout(() => navigate('/results'), 400);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        clearInterval(timer.current);
+        console.error('Diagnostic pipeline failed:', error);
+        window.ocuScanResults = null;
+        setFailure(describeError(error));
+      }), 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(start);
+      clearInterval(timer.current);
+    };
+  }, [navigate, attempt]);
+
+  if (failure) {
+    return (
+      <>
+        <ClinicalNavbar />
+        <div className="screen">
+          <div className="analysing-container" role="alert">
+            <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '26px', fontWeight: '800', marginBottom: '8px', color: 'var(--rose-danger)' }}>
+              {failure.title}
+            </h2>
+            <p style={{ color: 'var(--text-main)', fontSize: '15px', marginBottom: '8px' }}>{failure.message}</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '28px' }}>{failure.hint}</p>
+            <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
+              <button type="button" className="btn-outline-glass" onClick={() => navigate('/capture')}>
+                Back to scans
+              </button>
+              <button type="button" className="btn-primary-glow" onClick={() => setAttempt((a) => a + 1)}>
+                <span>Try again</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -207,23 +156,26 @@ function Analysing() {
           </div>
 
           <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '26px', fontWeight: '800', marginBottom: '8px' }}>
-            Multimodal Retinal Analysis in Progress
+            Retinal analysis in progress
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '15px', marginBottom: '32px' }}>
-            Executing clinical vision segmentors, morphometric engines, and neural risk heads...
+            Running segmentation, lesion detection and grading...
           </p>
 
           <div className="telemetry-card">
-            {telemetry.map((item, index) => (
-              <div key={index} className="telemetry-item">
-                <div className={`telemetry-icon ${item.status}`}>
-                  {item.status === 'done' ? '✓' : item.status === 'running' ? '⟳' : '○'}
+            {STEPS.map((text, index) => {
+              const status = index < stepIndex ? 'done' : index === stepIndex ? 'running' : 'pending';
+              return (
+                <div key={text} className="telemetry-item">
+                  <div className={`telemetry-icon ${status}`}>
+                    {status === 'done' ? '✓' : status === 'running' ? '⟳' : '○'}
+                  </div>
+                  <span style={{ color: status === 'done' ? 'var(--text-main)' : status === 'running' ? 'var(--cyan-primary)' : 'var(--text-dim)', fontWeight: status === 'running' ? '600' : '400' }}>
+                    {text}
+                  </span>
                 </div>
-                <span style={{ color: item.status === 'done' ? 'var(--text-main)' : item.status === 'running' ? 'var(--cyan-primary)' : 'var(--text-dim)', fontWeight: item.status === 'running' ? '600' : '400' }}>
-                  {item.text}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

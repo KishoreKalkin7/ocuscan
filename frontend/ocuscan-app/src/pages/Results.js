@@ -146,25 +146,36 @@ function Results() {
                       <span style={{ fontSize: '20px', marginRight: '6px' }}>🩸</span>
                       <strong className="disease-name">Diabetic Retinopathy</strong>
                     </div>
-                    <span className="icd-tag">ICD-10: {dr.icd10_code || 'E11.3x'}</span>
+                    <span className="icd-tag" title={dr.icd10_note || ''}>ICD-10: {dr.icd10_code || 'None'}</span>
                   </div>
 
                   <span className={`grade-badge-lg grade-${dr.dr_grade !== undefined ? dr.dr_grade : 0}`}>
-                    ETDRS Grade {dr.dr_grade}: {dr.dr_stage_name || 'No Retinopathy Detected'}
+                    ICDR Grade {dr.dr_grade ?? '—'}: {dr.dr_stage_name || 'Not graded'}
                   </span>
 
                   <p className="disease-desc">
                     {dr.dr_grade > 0
                       ? `Microvascular changes detected. Total lesions: ${lesion_breakdown?.total_lesion_count || 0} (MAs: ${lesion_breakdown?.microaneurysms_count || 0}, Hemorrhages: ${lesion_breakdown?.hemorrhages_count || 0}, Exudates: ${lesion_breakdown?.hard_exudates_count || 0}, CWS: ${lesion_breakdown?.cotton_wool_spots_count || 0}).`
-                      : 'Retinal microvasculature shows no evidence of microaneurysms, hemorrhages, or exudative deposits.'}
+                      : 'No microaneurysms, haemorrhages or exudates detected.'}
                   </p>
+                  {dr.grading_basis && (
+                    <p className="disease-desc" style={{ fontSize: '12px' }}>Basis: {dr.grading_basis}</p>
+                  )}
+                  {dr.icd10_note && (
+                    <p className="disease-desc" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{dr.icd10_note}</p>
+                  )}
+                  {Array.isArray(dr.limitations) && dr.limitations.length > 0 && (
+                    <p className="disease-desc" style={{ fontSize: '11px', color: 'var(--amber-warning)' }}>
+                      Limits: {dr.limitations.join(' ')}
+                    </p>
+                  )}
                 </div>
 
                 <div className="clinical-rec-box">
                   <strong>Clinical Directive: </strong>
-                  {dr.recommendation || 'Annual routine ophthalmic screening advised.'}
+                  {dr.recommendation || '—'}
                   <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--cyan-primary)' }}>
-                    Urgency: {dr.clinical_urgency || 'Routine'}
+                    Urgency: {dr.clinical_urgency || '—'}
                   </div>
                 </div>
               </div>
@@ -177,27 +188,27 @@ function Results() {
                       <span style={{ fontSize: '20px', marginRight: '6px' }}>👁</span>
                       <strong className="disease-name">Glaucoma Suspect</strong>
                     </div>
-                    <span className="icd-tag">ICD-10: {glaucoma.icd10_code || 'H40.0x'}</span>
+                    <span className="icd-tag" title={glaucoma.icd10_note || ''}>ICD-10: {glaucoma.icd10_code || 'None'}</span>
                   </div>
 
-                  <span className={`grade-badge-lg ${glaucoma.cup_to_disc_ratio >= 0.6 ? 'grade-3' : glaucoma.cup_to_disc_ratio >= 0.5 ? 'grade-2' : 'grade-0'}`}>
-                    {glaucoma.diagnosis_category || 'Normal Optic Nerve Head'}
+                  <span className={`grade-badge-lg ${glaucoma.vertical_cup_to_disc_ratio == null ? 'grade-1' : glaucoma.vertical_cup_to_disc_ratio >= 0.7 ? 'grade-3' : glaucoma.vertical_cup_to_disc_ratio >= 0.6 ? 'grade-2' : 'grade-0'}`}>
+                    {glaucoma.diagnosis_category || 'Not assessed'}
                   </span>
 
                   <p className="disease-desc">
-                    Cup-to-Disc Ratio (CDR): <strong>{glaucoma.cup_to_disc_ratio || 0.40}</strong> | Vertical CDR: <strong>{glaucoma.vertical_cup_to_disc_ratio || 0.40}</strong>
+                    Cup-to-Disc Ratio (CDR): <strong>{glaucoma.cup_to_disc_ratio ?? 'Not measurable'}</strong> | Vertical CDR: <strong>{glaucoma.vertical_cup_to_disc_ratio ?? 'Not measurable'}</strong>
                     <br />
-                    ISNT Rule: <strong style={{ color: glaucoma.isnt_rule_compliant ? 'var(--emerald-success)' : 'var(--amber-warning)' }}>
-                      {glaucoma.isnt_rule_compliant ? '✓ Compliant (I > S > N > T)' : '⚠ Violation Detected (Thinning)'}
+                    ISNT Rule: <strong style={{ color: glaucoma.isnt_rule_compliant == null ? 'var(--text-muted)' : glaucoma.isnt_rule_compliant ? 'var(--emerald-success)' : 'var(--amber-warning)' }}>
+                      {glaucoma.isnt_rule_compliant == null ? 'Not assessed' : glaucoma.isnt_rule_compliant ? '✓ Followed (I ≥ S ≥ N ≥ T)' : '⚠ Not followed (supporting sign only)'}
                     </strong>
                   </p>
                 </div>
 
                 <div className="clinical-rec-box">
                   <strong>Clinical Directive: </strong>
-                  {glaucoma.recommendation || 'Standard intraocular pressure (IOP) check advised.'}
+                  {glaucoma.recommendation || '—'}
                   <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--cyan-primary)' }}>
-                    Urgency: {glaucoma.clinical_urgency || 'Routine'}
+                    Urgency: {glaucoma.clinical_urgency || '—'}
                   </div>
                 </div>
               </div>
@@ -210,7 +221,7 @@ function Results() {
                       <span style={{ fontSize: '20px', marginRight: '6px' }}>🩺</span>
                       <strong className="disease-name">Hypertensive Retinopathy</strong>
                     </div>
-                    <span className="icd-tag">ICD-10: {htn.icd10_code || 'H35.03x'}</span>
+                    <span className="icd-tag">ICD-10: {htn.icd10_code || 'None'}</span>
                   </div>
 
                   <span className={`grade-badge-lg grade-${htn.kwb_grade !== undefined ? htn.kwb_grade : 0}`}>
@@ -218,7 +229,7 @@ function Results() {
                   </span>
 
                   <p className="disease-desc">
-                    Arteriole-to-Venule Ratio (AVR): <strong>{htn.estimated_avr_ratio || 0.68}</strong> (Normal: 0.67–0.75).
+                    Arteriole-to-Venule Ratio (AVR): <strong>{htn.estimated_avr_ratio ?? 'Not measured'}</strong> (Normal: 0.67–0.75).
                     <br />
                     {htn.cardiovascular_risk_summary || 'Vascular caliber and branching architecture remain within normal limits.'}
                   </p>

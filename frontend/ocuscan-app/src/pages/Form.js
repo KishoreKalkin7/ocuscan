@@ -13,6 +13,7 @@ function Form() {
     alcohol: 'occasional',
     family_history: true,
     diabetes: true,
+    diabetes_type: 'type2',
     height: '174',
     weight: '84',
     blood_pressure: '142/88',
@@ -50,6 +51,7 @@ function Form() {
         alcohol: 'occasional',
         family_history: true,
         diabetes: true,
+        diabetes_type: 'type2',
         height: '172',
         weight: '86',
         blood_pressure: '148/92',
@@ -63,6 +65,7 @@ function Form() {
         alcohol: 'never',
         family_history: false,
         diabetes: false,
+        diabetes_type: 'unknown',
         height: '165',
         weight: '58',
         blood_pressure: '118/76',
@@ -259,6 +262,21 @@ function Form() {
               </div>
 
               <div className="form-grid-3">
+                {formData.diabetes && (
+                  <div className="form-field">
+                    <label className="field-label">Diabetes Type</label>
+                    <select
+                      name="diabetes_type"
+                      className="field-select"
+                      value={formData.diabetes_type}
+                      onChange={handleChange}
+                    >
+                      <option value="type2">Type 2</option>
+                      <option value="type1">Type 1</option>
+                      <option value="unknown">Other / not known</option>
+                    </select>
+                  </div>
+                )}
                 <div className="form-field">
                   <label className="field-label">Smoking Status</label>
                   <select

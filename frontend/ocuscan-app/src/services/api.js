@@ -18,8 +18,13 @@ export async function validateScanImage(file) {
     const response = await client.post('/validate-image', formData);
     return response.data;
   } catch (error) {
-    console.warn('API optical validation offline, falling back to local heuristic validation:', error);
-    return { valid: true, reason: 'Valid Optical Resolution (Client Verified)' };
+    // Fail closed: if the image could not be checked, it is not accepted.
+    console.warn('Image quality check unavailable:', error);
+    return {
+      valid: false,
+      unchecked: true,
+      reason: 'Could not reach the OcuScan server to check this image. Start the backend and re-select the image.',
+    };
   }
 }
 

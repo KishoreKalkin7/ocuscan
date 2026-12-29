@@ -104,43 +104,65 @@ class OpticDiscSegmentor:
         """
         # Preprocess
         prep = self.preprocessor.preprocess_for_optic_disc(image_bytes)
+        fov = prep['fov_mask']
+        h_orig, w_orig = prep['original_size']
 
+        # Unenhanced copy on the same padded canvas: CLAHE flattens the
+        # disc's brightness, which is exactly the cue used to find it.
+        canvas_bgr = self.preprocessor.standardize_size(
+            prep['original_bgr'], prep['processed'].shape[0])
+
+        fovea_center = None
+        failure_reason = None
         if self.use_deep_learning:
             disc_mask, cup_mask = self._predict_deeplab(prep['processed'])
+            disc_found = disc_mask.sum() > 0
+            cdr_measurable = disc_found and cup_mask.sum() > 0
+            disc_mask = disc_mask * fov
+            cup_mask = (cup_mask * fov) & disc_mask
+            disc_center = self._find_centroid(disc_mask)
+            expected_dd = self.preprocessor.fov_geometry(fov)["diameter"] / 7.0
         else:
-            disc_mask, cup_mask = self._predict_classical(prep['processed'])
+            cls = self._predict_classical(canvas_bgr, fov)
+            disc_mask, cup_mask = cls["disc_mask"], cls["cup_mask"]
+            disc_found = cls["disc_found"]
+            cdr_measurable = cls["cdr_measurable"]
+            failure_reason = cls["reason"]
+            disc_center = cls["disc_center"]
+            expected_dd = cls["expected_diameter"]
 
-        # Apply FOV mask
-        disc_mask = disc_mask * prep['fov_mask']
-        cup_mask = cup_mask * prep['fov_mask']
-
-        # Ensure cup is within disc
-        cup_mask = cup_mask & disc_mask
+        if disc_found:
+            fov_info = self.preprocessor.locate_fovea(
+                canvas_bgr, fov, disc_center, expected_dd)
+            fovea_center = fov_info["center"]
 
         # Compute areas
         disc_area = int(disc_mask.sum())
         cup_area = int(cup_mask.sum())
 
-        # CDR computation
-        cdr = cup_area / disc_area if disc_area > 0 else 0.0
-        vcdr = self._compute_vertical_cdr(disc_mask, cup_mask)
+        if cdr_measurable:
+            cdr = cup_area / disc_area if disc_area > 0 else 0.0
+            vcdr = self._compute_vertical_cdr(disc_mask, cup_mask)
+            rim_thickness = self._compute_rim_thickness(
+                disc_mask, cup_mask, disc_center, fovea_center
+            )
+            isnt_compliant = self._check_isnt_rule(rim_thickness)
+            risk_score, risk_label = self._compute_glaucoma_risk(
+                cdr, vcdr, isnt_compliant, rim_thickness
+            )
+            recommendation = self._get_recommendation(risk_label)
+        else:
+            # Never report a ratio we could not measure.
+            cdr = vcdr = None
+            rim_thickness = None
+            isnt_compliant = None
+            risk_score, risk_label = None, "INDETERMINATE"
+            recommendation = (
+                "Optic disc could not be measured reliably on this image. "
+                "Review image quality or assess the optic nerve clinically."
+            )
 
-        # Find disc center
-        disc_center = self._find_centroid(disc_mask)
-
-        # Rim analysis
-        rim_thickness = self._compute_rim_thickness(
-            disc_mask, cup_mask, disc_center
-        )
-        isnt_compliant = self._check_isnt_rule(rim_thickness)
-
-        # Composite glaucoma risk
-        risk_score, risk_label = self._compute_glaucoma_risk(
-            cdr, vcdr, isnt_compliant, rim_thickness
-        )
-        recommendation = self._get_recommendation(risk_label)
-
-        # Visualization
+        # Visualization (masks mapped back onto the original photo)
         overlay_b64 = self._create_overlay(
             prep['original_bgr'], disc_mask, cup_mask, prep['scale_info']
         )
@@ -148,22 +170,40 @@ class OpticDiscSegmentor:
         disc_mask_b64 = self._encode_mask(disc_mask, color=(0, 255, 0))
         cup_mask_b64 = self._encode_mask(cup_mask, color=(255, 0, 0))
 
+        # Masks and points in original-image coordinates, so callers can
+        # combine them with the photo without re-deriving the padding.
+        si = prep['scale_info']
+        def to_orig(pt):
+            if pt is None:
+                return None
+            return (int((pt[0] - si['x_offset']) / si['scale']),
+                    int((pt[1] - si['y_offset']) / si['scale']))
+
         return {
             'disc_mask': disc_mask,
             'cup_mask': cup_mask,
-            'cdr': round(float(cdr), 3),
-            'vcdr': round(float(vcdr), 3),
+            'disc_mask_full': self.preprocessor.unletterbox(
+                disc_mask, si, (h_orig, w_orig)),
+            'disc_found': bool(disc_found),
+            'cdr_measurable': bool(cdr_measurable),
+            'failure_reason': failure_reason,
+            'cdr': None if cdr is None else round(float(cdr), 3),
+            'vcdr': None if vcdr is None else round(float(vcdr), 3),
             'disc_center': disc_center,
+            'disc_center_full': to_orig(disc_center) if disc_found else None,
+            'fovea_center_full': to_orig(fovea_center),
+            'disc_diameter_full': float(expected_dd / si['scale']),
             'disc_area_px': disc_area,
             'cup_area_px': cup_area,
             'rim_thickness': rim_thickness,
             'isnt_compliant': isnt_compliant,
-            'glaucoma_risk_score': round(risk_score, 1),
+            'glaucoma_risk_score': None if risk_score is None else round(risk_score, 1),
             'glaucoma_risk_label': risk_label,
             'recommendation': recommendation,
             'overlay_b64': overlay_b64,
             'disc_mask_b64': disc_mask_b64,
             'cup_mask_b64': cup_mask_b64,
+            'scale_info': si,
         }
 
     def _predict_deeplab(self, processed: np.ndarray) -> tuple:
@@ -182,80 +222,140 @@ class OpticDiscSegmentor:
 
         return disc_mask, cup_mask
 
-    def _predict_classical(self, processed: np.ndarray) -> tuple:
+    # Plausibility limits, as multiples of the expected disc diameter
+    # (FOV diameter / 7). Outside these the segmentation is rejected
+    # instead of producing a meaningless cup-to-disc ratio.
+    DISC_DIAMETER_RANGE = (0.55, 1.7)
+    MIN_DISC_AXIS_RATIO = 0.6
+    MIN_DISC_PROMINENCE = 2.5  # robust SDs brighter than the retina
+
+    def _predict_classical(self, canvas_bgr: np.ndarray,
+                           fov_mask: np.ndarray) -> dict:
         """
-        Classical optic disc/cup detection using color and morphology.
-        Fallback when no trained model is available.
+        Classical optic disc/cup detection (fallback when no trained model).
 
-        Method:
-        1. Optic Disc: Brightest region detection + ellipse fitting
-        2. Optic Cup: Pallor region within disc (lighter center)
+        1. Locate the disc centre as the brightest blob at disc scale.
+        2. Work only inside a region ~2.5 disc diameters wide around it.
+        3. Remove vessels with a morphological closing (they cross the disc
+           and break thresholding).
+        4. Disc = Otsu threshold of brightness inside that region, the blob
+           at the centre, fitted with an ellipse.
+        5. Cup = brightest (palest) part of the disc, Otsu inside the disc.
+        6. Reject results whose size or shape is not anatomically plausible.
+
+        The old version thresholded the whole image and kept the largest
+        bright region, which was usually the entire retina.
         """
-        # Work with the processed RGB image [0, 1] → [0, 255]
-        img = (processed * 255).astype(np.uint8)
-        h, w = img.shape[:2]
+        h, w = canvas_bgr.shape[:2]
+        empty = np.zeros((h, w), dtype=np.uint8)
+        result = {"disc_mask": empty, "cup_mask": empty.copy(),
+                  "disc_found": False, "cdr_measurable": False,
+                  "reason": None, "disc_center": None,
+                  "expected_diameter": None}
 
-        # Convert to different color spaces for disc detection
-        gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-        hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV)
+        loc = self.preprocessor.locate_optic_disc(canvas_bgr, fov_mask)
+        dd = loc["expected_diameter"]
+        result["expected_diameter"] = dd
+        if loc["prominence"] < self.MIN_DISC_PROMINENCE:
+            result["reason"] = "No optic disc visible (no bright disc-sized region)."
+            return result
 
-        # Optic disc: brightest region with yellowish color
-        # Apply heavy blur to get the bright region center
-        blurred = cv2.GaussianBlur(gray, (51, 51), 0)
-        _, bright_thresh = cv2.threshold(
-            blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
-        )
+        cx, cy = loc["center"]
+        r_roi = int(1.3 * dd)
+        x0, x1 = max(0, cx - r_roi), min(w, cx + r_roi + 1)
+        y0, y1 = max(0, cy - r_roi), min(h, cy + r_roi + 1)
+        roi = canvas_bgr[y0:y1, x0:x1]
+        roi_fov = fov_mask[y0:y1, x0:x1]
 
-        # Find the largest bright region
-        contours, _ = cv2.findContours(
-            bright_thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
+        # Vessel removal: vessels are dark lines narrower than ~dd/5.
+        k = max(3, int(dd / 5) | 1)
+        se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        red = cv2.morphologyEx(roi[:, :, 2], cv2.MORPH_CLOSE, se)
+        green = cv2.morphologyEx(roi[:, :, 1], cv2.MORPH_CLOSE, se)
+        lum = cv2.addWeighted(red, 0.5, green, 0.5, 0)
+        lum = cv2.GaussianBlur(lum, (0, 0), max(dd / 20.0, 1.0))
+
+        # Only consider pixels within 1.1 dd of the located centre.
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        near = ((xx - cx) ** 2 + (yy - cy) ** 2 <= (1.1 * dd) ** 2) & (roi_fov > 0)
+        vals = lum[near]
+        if vals.size < 50:
+            result["reason"] = "Optic disc region lies outside the retina."
+            return result
+        thr, _ = cv2.threshold(vals.reshape(-1, 1).astype(np.uint8), 0, 255,
+                               cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        cand = ((lum > thr) & near).astype(np.uint8)
+        cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, se)
+
+        n, labels, stats, cents = cv2.connectedComponentsWithStats(cand)
+        if n <= 1:
+            result["reason"] = "Optic disc boundary not found."
+            return result
+        lcx, lcy = cx - x0, cy - y0
+        label = labels[lcy, lcx]
+        if label == 0:  # centre not inside a blob: take the nearest blob
+            d = [(cents[i][0] - lcx) ** 2 + (cents[i][1] - lcy) ** 2
+                 for i in range(1, n)]
+            label = 1 + int(np.argmin(d))
+        blob = (labels == label).astype(np.uint8)
+        contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL,
+                                       cv2.CHAIN_APPROX_NONE)
+        contour = max(contours, key=cv2.contourArea)
+        if len(contour) < 5:
+            result["reason"] = "Optic disc boundary too small to fit."
+            return result
+        (ex, ey), (ma, mb), ang = cv2.fitEllipse(contour)
+        eq_diam = float(np.sqrt(ma * mb))
+        axis_ratio = min(ma, mb) / max(ma, mb) if max(ma, mb) > 0 else 0
+        lo, hi = self.DISC_DIAMETER_RANGE
+        if not (lo * dd <= eq_diam <= hi * dd):
+            result["reason"] = (f"Detected disc size implausible "
+                                f"({eq_diam / dd:.2f} x expected).")
+            return result
+        if axis_ratio < self.MIN_DISC_AXIS_RATIO:
+            result["reason"] = "Detected disc shape implausible (too elongated)."
+            return result
 
         disc_mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.ellipse(disc_mask, ((ex + x0, ey + y0), (ma, mb), ang), 1, -1)
+        disc_mask &= fov_mask.astype(np.uint8)
+        result["disc_mask"] = disc_mask
+        result["disc_found"] = True
+        result["disc_center"] = self._find_centroid(disc_mask)
+
+        # Cup: palest part of the disc. Use green (best pallor contrast)
+        # after a lighter vessel closing.
+        k2 = max(3, int(dd / 8) | 1)
+        se2 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k2, k2))
+        g_full = cv2.morphologyEx(canvas_bgr[:, :, 1], cv2.MORPH_CLOSE, se2)
+        g_full = cv2.GaussianBlur(g_full, (0, 0), max(dd / 25.0, 1.0))
+        disc_vals = g_full[disc_mask > 0]
+        if disc_vals.size < 30 or disc_vals.max() - disc_vals.min() < 8:
+            result["reason"] = "Optic cup not distinguishable (low contrast)."
+            return result
+        cthr, _ = cv2.threshold(disc_vals.reshape(-1, 1), 0, 255,
+                                cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        cup_bin = ((g_full > cthr) & (disc_mask > 0)).astype(np.uint8)
+        cup_bin = cv2.morphologyEx(cup_bin, cv2.MORPH_OPEN, se2)
+        cc, _ = cv2.findContours(cup_bin, cv2.RETR_EXTERNAL,
+                                 cv2.CHAIN_APPROX_NONE)
+        if not cc:
+            result["reason"] = "Optic cup not found."
+            return result
+        cup_c = max(cc, key=cv2.contourArea)
         cup_mask = np.zeros((h, w), dtype=np.uint8)
-
-        if contours:
-            # Find the brightest, most circular contour
-            best_contour = max(contours, key=cv2.contourArea)
-
-            if len(best_contour) >= 5:
-                # Fit ellipse to disc boundary
-                ellipse = cv2.fitEllipse(best_contour)
-                cv2.ellipse(disc_mask, ellipse, 1, -1)
-
-                # Cup: lighter central region within disc
-                disc_region = gray * disc_mask
-                if disc_region.max() > 0:
-                    disc_mean = disc_region[disc_mask > 0].mean()
-                    cup_thresh = disc_mean + (
-                        disc_region[disc_mask > 0].max() - disc_mean
-                    ) * 0.3
-                    cup_binary = (
-                        (disc_region > cup_thresh) & (disc_mask > 0)
-                    ).astype(np.uint8)
-
-                    # Morphological cleanup
-                    kernel = cv2.getStructuringElement(
-                        cv2.MORPH_ELLIPSE, (5, 5)
-                    )
-                    cup_binary = cv2.morphologyEx(
-                        cup_binary, cv2.MORPH_CLOSE, kernel
-                    )
-                    cup_binary = cv2.morphologyEx(
-                        cup_binary, cv2.MORPH_OPEN, kernel
-                    )
-
-                    cup_contours, _ = cv2.findContours(
-                        cup_binary, cv2.RETR_EXTERNAL,
-                        cv2.CHAIN_APPROX_SIMPLE
-                    )
-                    if cup_contours:
-                        largest_cup = max(cup_contours, key=cv2.contourArea)
-                        if len(largest_cup) >= 5:
-                            cup_ellipse = cv2.fitEllipse(largest_cup)
-                            cv2.ellipse(cup_mask, cup_ellipse, 1, -1)
-
-        return disc_mask, cup_mask
+        if len(cup_c) >= 5:
+            cv2.ellipse(cup_mask, cv2.fitEllipse(cup_c), 1, -1)
+        else:
+            cv2.drawContours(cup_mask, [cup_c], -1, 1, -1)
+        cup_mask &= disc_mask
+        ratio = cup_mask.sum() / max(disc_mask.sum(), 1)
+        if not (0.02 <= ratio <= 0.9):
+            result["reason"] = "Optic cup size implausible."
+            return result
+        result["cup_mask"] = cup_mask
+        result["cdr_measurable"] = True
+        return result
 
     def _compute_vertical_cdr(self, disc_mask: np.ndarray,
                                cup_mask: np.ndarray) -> float:
@@ -290,42 +390,44 @@ class OpticDiscSegmentor:
 
     def _compute_rim_thickness(self, disc_mask: np.ndarray,
                                 cup_mask: np.ndarray,
-                                center: tuple) -> dict:
+                                center: tuple,
+                                fovea_center: tuple = None) -> dict:
         """
-        Compute neuroretinal rim thickness in 4 quadrants.
-        Rim = Disc boundary - Cup boundary.
-        ISNT rule: In healthy eyes, rim should follow
-        Inferior > Superior > Nasal > Temporal.
+        Neuroretinal rim (disc minus cup) in 4 quadrants, as % of each
+        disc quadrant. ISNT rule: Inferior >= Superior >= Nasal >= Temporal.
 
-        Returns:
-            dict with thickness for each quadrant (in pixels)
+        Temporal is the side facing the fovea. It is taken from the
+        detected fovea position (or, failing that, the side of the image
+        the disc is NOT on), so it is correct for both eyes. The old code
+        always treated image-right as temporal, which is wrong for right eyes.
         """
         cx, cy = center
         h, w = disc_mask.shape
 
-        # Create quadrant masks centered at disc center
+        if fovea_center is not None:
+            temporal_is_right = fovea_center[0] > cx
+        else:
+            temporal_is_right = cx < w / 2
+
         y_grid, x_grid = np.mgrid[0:h, 0:w]
         angles = np.arctan2(y_grid - cy, x_grid - cx)
 
-        # Define quadrants (in image coordinates)
-        # Superior (top) = negative y direction
         superior_mask = (angles < -np.pi / 4) & (angles > -3 * np.pi / 4)
         inferior_mask = (angles > np.pi / 4) & (angles < 3 * np.pi / 4)
-        nasal_mask = (np.abs(angles) > 3 * np.pi / 4)
-        temporal_mask = (np.abs(angles) < np.pi / 4)
+        right_mask = (np.abs(angles) < np.pi / 4)
+        left_mask = (np.abs(angles) > 3 * np.pi / 4)
+        temporal_mask = right_mask if temporal_is_right else left_mask
+        nasal_mask = left_mask if temporal_is_right else right_mask
 
         rim = disc_mask.astype(int) - cup_mask.astype(int)
         rim = np.clip(rim, 0, 1)
 
         def quadrant_thickness(quad_mask):
-            """Average rim thickness in a quadrant."""
             rim_in_quad = rim * quad_mask
             disc_in_quad = disc_mask * quad_mask
             if disc_in_quad.sum() == 0:
                 return 0.0
-            return float(rim_in_quad.sum() / max(
-                disc_in_quad.sum(), 1
-            )) * 100  # As percentage of disc quadrant
+            return float(rim_in_quad.sum() / max(disc_in_quad.sum(), 1)) * 100
 
         return {
             'superior': round(quadrant_thickness(superior_mask), 1),
@@ -333,7 +435,6 @@ class OpticDiscSegmentor:
             'nasal': round(quadrant_thickness(nasal_mask), 1),
             'temporal': round(quadrant_thickness(temporal_mask), 1),
         }
-
     def _check_isnt_rule(self, rim: dict) -> bool:
         """
         Check if the neuroretinal rim follows the ISNT rule.
@@ -433,17 +534,12 @@ class OpticDiscSegmentor:
         - Optic disc boundary in green
         - Optic cup boundary in red
         - Rim area in semi-transparent yellow
+        Masks are un-padded before resizing so they line up with the photo.
         """
         h, w = original_bgr.shape[:2]
 
-        disc_resized = cv2.resize(
-            disc_mask.astype(np.uint8), (w, h),
-            interpolation=cv2.INTER_NEAREST
-        )
-        cup_resized = cv2.resize(
-            cup_mask.astype(np.uint8), (w, h),
-            interpolation=cv2.INTER_NEAREST
-        )
+        disc_resized = self.preprocessor.unletterbox(disc_mask, scale_info, (h, w))
+        cup_resized = self.preprocessor.unletterbox(cup_mask, scale_info, (h, w))
 
         overlay = original_bgr.copy()
 
