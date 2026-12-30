@@ -19,7 +19,7 @@ SAMPLES = os.path.join(BACKEND, "..", "frontend", "ocuscan-app", "public", "samp
 MODEL = os.path.join(BACKEND, "model", "ocuscan_best.pth")
 sys.path.insert(0, BACKEND)
 
-from utils.predictor import OcuScanPredictor, SingleEyeCAMWrapper, risk_factor_burden  # noqa: E402
+from utils.predictor import OcuScanPredictor, SingleEyeCAMWrapper, clinical_scores  # noqa: E402
 
 
 def _bytes(name):
@@ -48,15 +48,16 @@ def test_uses_training_size_from_config(predictor):
 
 # ---- 7. network output is reported as-is, separately from the rule-based index
 def test_model_output_independent_of_non_model_inputs(predictor, dr_pair):
-    a = predictor.predict(*dr_pair, age=60, gender="male", explain=False)
+    a = predictor.predict(*dr_pair, age=60, gender="male", blood_pressure="118/76", height=170, weight=65,
+                          explain=False)
     b = predictor.predict(*dr_pair, age=60, gender="male", blood_pressure="170/105", diabetes=True,
                           smoking="current", family_history=True, height=170, weight=100,
                           dr_grade=2, explain=False)
     # BP, diabetes, smoking etc. are not network inputs: its output must not move ...
     assert a["heart_risk"]["model_output"]["value"] == b["heart_risk"]["model_output"]["value"]
-    # ... while the rule-based index does, and says it is rule-based.
+    # ... while the validated clinical score does, and says what it is.
     assert b["heart_risk"]["score"] > a["heart_risk"]["score"]
-    assert b["heart_risk"]["score_type"] == "risk_factor_burden"
+    assert b["heart_risk"]["score_type"] == "who_cvd_10yr_percent"
     assert b["heart_risk"]["model_output"]["calibrated"] is False
 
 
@@ -89,16 +90,15 @@ def test_other_sex_is_average_of_male_and_female(predictor, dr_pair):
     assert vals["other"] != pytest.approx(vals["female"], abs=1e-6) or vals["male"] == vals["female"]
 
 
-def test_risk_factor_index_is_transparent_and_uses_bmi():
-    r = risk_factor_burden(62, "male", "148/92", True, "former", True, bmi=31.0, dr_grade=None)
-    heart = r["heart"]
-    assert heart["score"] == pytest.approx(sum(f["points"] for f in heart["factors"]))
-    assert any("BMI" in f["factor"] for f in heart["factors"])
-    assert "not a 10-year risk" in heart["explanation"]
-    healthy = risk_factor_burden(34, "female", "118/76", False, "never", False, bmi=21.3, dr_grade=0)
-    assert healthy["heart"]["score"] == 0 and healthy["heart"]["label"] == "LOW"
-    missing = risk_factor_burden(50, "female", None, False, "never", False, bmi=None, dr_grade=0)
-    assert set(missing["heart"]["missing_inputs"]) == {"blood pressure", "height/weight (BMI)"}
+def test_clinical_scores_use_the_form():
+    r = clinical_scores(62, "male", "148/92", True, "current", 172, 86)
+    assert r["heart"]["method"].startswith("WHO 2019")
+    assert r["heart"]["model"] == "non-laboratory" and 0 < r["heart"]["percent"] < 100
+    # measured 148/92 counts as high blood pressure for SCORED: age 3 + BP 1 + diabetes 1
+    assert r["kidney"]["score"] == 5 and r["kidney"]["positive"]
+    missing = clinical_scores(50, "female", None, False, "never", None, None)
+    assert missing["heart"]["percent"] is None
+    assert set(missing["heart"]["missing_inputs"]) == {"blood pressure", "height and weight (or total cholesterol)"}
 
 
 # ---- 11. GradCAM explains the real prediction --------------------------------

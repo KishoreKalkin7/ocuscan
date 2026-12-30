@@ -104,56 +104,105 @@ function Finding({ title, tone, verdict, perEye, details, onShow, showLabel, def
   );
 }
 
-function RiskPanel({ title, risk }) {
-  const [hover, setHover] = useState(null);
-  if (!risk) return null;
-  const factors = risk.factors || [];
-  const total = factors.reduce((a, f) => a + f.points, 0) || 1;
-  const tone = risk.label === 'HIGH' ? 'refer' : risk.label === 'MEDIUM' ? 'monitor' : 'pass';
+function RetinalModels({ risk }) {
+  const models = risk?.retinal_models || [];
+  if (!models.length) return null;
   return (
-    <section className="risk" aria-label={title}>
-      <h3 className="risk-title">{title}</h3>
-      <p className="risk-score">
-        <span className="risk-number">{fmt(risk.score, 0)}</span>
-        <span className="muted">/100</span>
-        <span className={`tone tone-${tone}`}>{risk.label?.toLowerCase()} risk-factor burden</span>
-      </p>
-      <p className="sr-only">{risk.label} RISK-FACTOR BURDEN</p>
-      {factors.length > 0 && (
-        <div className="risk-bar" role="img" aria-label={`Points by factor: ${factors.map((f) => `${f.factor} ${f.points}`).join(', ')}`}>
-          {factors.map((f, i) => (
-            <span
-              key={f.factor}
-              style={{ flexGrow: f.points / total, opacity: hover == null || hover === i ? 1 : 0.3 }}
-              onMouseEnter={() => setHover(i)}
-              onMouseLeave={() => setHover(null)}
-            />
-          ))}
-        </div>
+    <div className="retinal-models">
+      <h4>From the photos</h4>
+      {models.map((m) => (
+        <p key={m.target} className="small">
+          <strong>{m.probability_percent}%</strong> estimated probability of {m.label}.
+          {' '}Validated on {m.dataset} ({m.n} patients, {m.positives} with {m.label}): AUC {m.auc}
+          {' '}({m.auc_95ci[0]} to {m.auc_95ci[1]}), against {m.clinical_only_auc} from the clinical details alone.
+          {' '}<span className="muted">{m.note}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function ModelOutput({ risk }) {
+  if (!risk?.model_output) return null;
+  return (
+    <p className="small risk-model">
+      Research network output from the photos: <strong>{risk.model_output.percent}%</strong>. It is
+      uncalibrated and not validated, so it is not used in this result.
+    </p>
+  );
+}
+
+const WHO_BANDS = [[5, 'below 5%'], [10, '5 to 10%'], [20, '10 to 20%'], [30, '20 to 30%'], [Infinity, '30% or more']];
+
+function HeartPanel({ risk }) {
+  if (!risk) return null;
+  const tone = risk.label === 'HIGH' ? 'refer' : risk.label === 'MEDIUM' ? 'monitor' : risk.label ? 'pass' : 'none';
+  const pct = risk.percent;
+  return (
+    <section className="risk" aria-label="Heart and circulation">
+      <h3 className="risk-title">Heart attack or stroke</h3>
+      {pct != null ? (
+        <>
+          <p className="risk-score">
+            <span className="risk-number">{pct}</span>
+            <span className="risk-unit">%</span>
+            <span className="muted">over 10 years</span>
+          </p>
+          <p className={`tone tone-${tone}`}>{risk.band}</p>
+          <div className="risk-scale" role="img" aria-label={`${pct}% on the WHO risk scale`}>
+            {WHO_BANDS.map(([upper, label], i) => {
+              const lower = i === 0 ? 0 : WHO_BANDS[i - 1][0];
+              const here = pct >= lower && pct < upper;
+              return <span key={label} data-band={i} data-here={here || undefined} title={label}>{here ? label : ''}</span>;
+            })}
+          </div>
+        </>
+      ) : (
+        <p className={`tone tone-${tone} risk-na`}>{risk.label === 'HIGH' ? 'Already high risk' : 'Not calculated'}</p>
       )}
+      <p className="small">{risk.explanation}</p>
+      {risk.notes?.map((n) => <p key={n} className="small risk-missing">{n}</p>)}
+      {risk.inputs_used?.length > 0 && (
+        <p className="small muted">Uses {risk.inputs_used.join(', ')}. {risk.method_reference}.</p>
+      )}
+      <RetinalModels risk={risk} />
+      <ModelOutput risk={risk} />
+    </section>
+  );
+}
+
+function KidneyPanel({ risk }) {
+  if (!risk) return null;
+  const tone = risk.label === 'HIGH' ? 'refer' : risk.label === 'MEDIUM' ? 'monitor' : 'pass';
+  const items = risk.items || [];
+  return (
+    <section className="risk" aria-label="Kidney">
+      <h3 className="risk-title">Chronic kidney disease</h3>
+      <p className="risk-score">
+        <span className="risk-number">{risk.score}</span>
+        <span className="muted">of {risk.max_score} on SCORED</span>
+      </p>
+      <p className={`tone tone-${tone}`}>
+        {risk.positive ? 'Screen positive' : risk.label === 'MEDIUM' ? 'Incomplete' : 'Screen negative'}
+      </p>
+      <p className="small muted">4 or more points is a positive screen.</p>
+      <div className="scored-bar" role="img" aria-label={`SCORED ${risk.score} of 12, threshold 4`}>
+        {Array.from({ length: risk.max_score || 12 }, (_, i) => (
+          <span key={i} data-on={i < risk.score || undefined} data-maybe={(i >= risk.score && i < risk.could_reach) || undefined} data-threshold={i === 3 || undefined} />
+        ))}
+      </div>
       <ul className="risk-factors">
-        {factors.length === 0 && <li>No risk factors recorded.</li>}
-        {factors.map((f, i) => (
-          <li
-            key={f.factor}
-            data-hover={hover === i || undefined}
-            onMouseEnter={() => setHover(i)}
-            onMouseLeave={() => setHover(null)}
-          >
-            {f.factor}: +{fmt(f.points, 0)}
+        {items.filter((it) => it.possible > 0).map((it) => (
+          <li key={it.factor} data-state={it.answer == null ? 'unknown' : it.points > 0 ? 'yes' : 'no'}>
+            <span>{it.factor}</span>
+            <span>{it.answer == null ? 'not answered' : it.points > 0 ? `+${it.points}` : '0'}</span>
           </li>
         ))}
       </ul>
-      {risk.missing_inputs?.length > 0 && (
-        <p className="small risk-missing">Not provided: {risk.missing_inputs.join(', ')}.</p>
-      )}
-      <p className="small muted">{risk.explanation}</p>
-      {risk.model_output && (
-        <p className="small risk-model">
-          Research network output: <strong>{risk.model_output.percent}%</strong>, uncalibrated.
-          {' '}Inputs: {risk.model_output.inputs_used?.join(', ')}. {risk.model_output.note}
-        </p>
-      )}
+      <p className="small">{risk.explanation}</p>
+      {risk.notes?.map((n) => <p key={n} className="small muted">{n} {risk.method_reference}.</p>)}
+      <RetinalModels risk={risk} />
+      <ModelOutput risk={risk} />
     </section>
   );
 }
@@ -208,7 +257,9 @@ function Results() {
     dr.urgency_level >= 1 && 'diabetic retinopathy',
     gl.urgency_level >= 1 && 'optic disc cupping',
     htn.urgency_level >= 1 && 'hypertensive signs',
-    (systemic?.heart_risk?.label === 'HIGH' || systemic?.kidney_risk?.label === 'HIGH') && 'a high risk-factor burden',
+    systemic?.heart_risk?.label === 'HIGH' && 'a high 10-year heart risk',
+    systemic?.heart_risk?.label === 'MEDIUM' && 'a moderate 10-year heart risk',
+    systemic?.kidney_risk?.positive && 'a positive kidney screen',
   ].filter(Boolean);
 
   const glTone = (gl.diagnosis_category || '').startsWith('Glaucoma suspect') ? 'refer'
@@ -369,14 +420,14 @@ function Results() {
             </section>
 
             <section aria-labelledby="systemic-title" className="systemic">
-              <h2 id="systemic-title" className="section-title">Systemic risk factors</h2>
+              <h2 id="systemic-title" className="section-title">Heart and kidney risk</h2>
               <p className="muted small systemic-intro">
-                A rule-based count of the patient&rsquo;s recorded risk factors, not a 10-year risk.
-                The research network&rsquo;s own output is shown underneath each score and is uncalibrated.
+                Calculated from the patient details with published, validated scores: the WHO 2019
+                cardiovascular risk model and the SCORED kidney questionnaire. They do not use the photos.
               </p>
               <div className="risk-pair">
-                <RiskPanel title="Heart and circulation" risk={systemic?.heart_risk} />
-                <RiskPanel title="Kidney" risk={systemic?.kidney_risk} />
+                <HeartPanel risk={systemic?.heart_risk} />
+                <KidneyPanel risk={systemic?.kidney_risk} />
               </div>
             </section>
 

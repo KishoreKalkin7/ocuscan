@@ -31,6 +31,8 @@ test('the form starts empty: no diabetic profile is assumed', async () => {
   expect(screen.getByLabelText(/Blood pressure/)).toHaveValue('');
   // No sex, smoking or alcohol answer is pre-selected, and no switch is on
   expect(screen.getAllByRole('radio').every((r) => !r.checked)).toBe(true);
+  expect(screen.getByRole('radiogroup', { name: 'Protein in the urine' })).toBeInTheDocument();
+  expect(screen.getByLabelText(/Total cholesterol/)).toHaveValue(null);
   expect(screen.getAllByRole('checkbox').every((c) => !c.checked)).toBe(true);
   expect(screen.queryByRole('radiogroup', { name: 'Diabetes type' })).not.toBeInTheDocument();
 });
@@ -75,4 +77,11 @@ test('blood pressure and body measurements are checked', () => {
   expect(validateForm({ ...base, blood_pressure: 'high' }).blood_pressure).toBeTruthy();
   expect(validateForm({ ...base, height: '1.7' }).height).toBeTruthy();
   expect(validateForm({ ...base, diabetes: true, diabetes_type: '' }).diabetes_type).toBeTruthy();
+});
+
+test('cholesterol is checked as mg/dL', () => {
+  const base = { patientId: 'P1', age: '50', gender: 'male', smoking: 'never', alcohol: 'never', height: '', weight: '' };
+  expect(validateForm({ ...base, cholesterol: '' })).toEqual({});
+  expect(validateForm({ ...base, cholesterol: '210' })).toEqual({});
+  expect(validateForm({ ...base, cholesterol: '5.4' }).cholesterol).toBeTruthy();
 });

@@ -246,3 +246,8 @@ fieldset[aria-invalid='true'] .segmented,
     white-space: normal;
   }
 }
+
+.section-note {
+  margin-top: -12px;
+  max-width: 62ch;
+}

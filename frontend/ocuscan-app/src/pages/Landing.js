@@ -58,10 +58,10 @@ const CHECKS = [
     limits: 'AV nicking and disc swelling',
   },
   {
-    name: 'Heart and kidney risk factors',
-    measured: 'Recorded risk factors, plus a research network that looks at both photos',
-    reported: 'A risk-factor score out of 100; the network output is shown separately and uncalibrated',
-    limits: 'Not a 10-year risk estimate',
+    name: 'Heart and kidney risk',
+    measured: 'Age, sex, blood pressure, smoking, BMI or cholesterol, diabetes and medical history',
+    reported: 'WHO 10-year heart attack and stroke risk, and the SCORED kidney disease screen',
+    limits: 'The research network that reads the photos is shown separately and is not validated',
   },
 ];
 

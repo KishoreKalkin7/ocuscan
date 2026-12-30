@@ -295,6 +295,42 @@ Each script tests on the dataset's held-out split and compares against the class
 - **Retinal viewer:** the home page and the report share one viewer. Choose a layer on the filter wheel (lesions, vessels, arteries and veins, optic disc, heatmaps), then move the lens across the photo, or switch to the whole image. On the report, each finding has a button that shows its evidence on the image.
 - **Colour means status only:** green for pass, gold for monitor, red for refer.
 
+## Heart and Kidney Risk
+
+The report's heart and kidney results come from published, validated scores calculated from the patient form. They do not use the photos.
+
+| Result | Method | Inputs | Output |
+| :--- | :--- | :--- | :--- |
+| Heart attack or stroke | WHO 2019 cardiovascular risk model (Kaptoge et al., *Lancet Global Health* 2019), recalibrated for South Asia | Age 40-80, sex, systolic BP, current smoking, and either BMI (non-laboratory model) or total cholesterol plus diabetes (laboratory model) | 10-year risk in %, in the WHO chart bands |
+| Chronic kidney disease | SCORED questionnaire (Bang et al., *Arch Intern Med* 2007) | Age, sex, anaemia, high blood pressure, diabetes, heart attack or stroke, heart failure, leg circulation disease, protein in urine | Points out of 12; 4 or more means about a 1 in 5 chance of CKD and calls for an eGFR blood test |
+
+- The WHO model is ported from the MIT-licensed R package WHORiskCalculator. It matches the WHO working group's Stata reference results to within 1e-9 on all 200 test cases (`tests/test_systemic_risk.py`).
+- To use another region or country, set `OCUSCAN_WHO_REGION` (for example `western_europe`) or `OCUSCAN_WHO_COUNTRY` (ISO3 code, for example `IND`).
+- Answers left as "not known" score zero in SCORED, as the questionnaire specifies. The report shows how high the score could go if they apply.
+- The dual-eye neural network's heart and kidney outputs are still shown, labelled uncalibrated. They do not affect the result or triage until the network is validated on data with real heart and kidney outcomes.
+
+### Training the photo-based heart and kidney models
+
+`tools/train_systemic.py` trains and validates retinal models on data with real outcomes. For every target it fits a clinical-only model and a clinical-plus-retina model under the same patient-level cross-validation. It then reports both AUCs with 95% intervals, the AUC gain, calibration, and a permutation test of whether the photos add anything. The app loads a model from `backend/model/systemic/` only if it passed that test. None do yet, because no dataset with heart or kidney outcomes has been run.
+
+```bash
+cd backend
+python -m tools.train_systemic --mbrset /path/to/mbrset --out runs/mbrset --save
+python -m tools.train_systemic --manifest ukb.csv --targets incident_cvd,ckd \
+    --clinical age,sex,smoking,systemic_hypertension,obesity --out runs/ukb --save
+```
+
+Copy the `model_<target>.joblib` files that pass into `backend/model/systemic/`.
+
+| Dataset | What it has | Access |
+| :--- | :--- | :--- |
+| [mBRSET](https://physionet.org/content/mbrset/) | 5,164 handheld-camera photos of 1,291 people with diabetes, with self-reported heart attack (98), kidney disease (46), vascular disease and hypertension | Free. Needs a PhysioNet credentialed account, the CITI "Data or Specimens Only Research" course and the data use agreement |
+| [UK Biobank](https://www.ukbiobank.ac.uk/) | Retinal photos of about 85,000 people with years of follow-up for heart attack, stroke and kidney disease | Application approved by UK Biobank. The student fee is £500 + VAT; the application must come from a student and their supervisor |
+
+mBRSET is small for heart and kidney outcomes, so expect wide intervals; it is a first real test. UK Biobank is where published retinal heart-risk models were validated.
+
+**First real run (China-Fundus-CIMT, all 2,903 patients, carotid wall thickening as the heart marker):** age and sex alone gave AUC 0.853. With the photos added it was 0.849, a gain of -0.004 (95% CI -0.007 to -0.001; permutation p = 0.395). The photos did not add to age and sex, so no photo model is shipped. Details are in `docs/validation/china_fundus_cimt.md`. No open dataset pairs fundus photos with kidney results; AI-READI (free, approval needed) has creatinine and urine albumin.
+
 ## Server Behaviour
 
 - **Scans never block the server.** Each scan runs on a fixed pool of worker threads, so health checks, the History page and progress polls stay responsive while scans run. `OCUSCAN_SCAN_WORKERS` (default 2) scans run at once; up to `OCUSCAN_MAX_PENDING_SCANS` (default 16) can be queued or running, after which the server answers HTTP 503 "Server busy".

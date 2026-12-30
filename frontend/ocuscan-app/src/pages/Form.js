@@ -21,6 +21,13 @@ const emptyForm = () => ({
   height: '',
   weight: '',
   blood_pressure: '',
+  cholesterol: '',
+  hypertension_diagnosed: '',
+  cvd_history: '',
+  heart_failure: '',
+  leg_circulation: '',
+  anaemia: '',
+  proteinuria: '',
   preset: false,
 });
 
@@ -28,12 +35,26 @@ const DEMO_PROFILES = {
   dr: {
     age: '62', gender: 'male', smoking: 'former', alcohol: 'occasional', family_history: true,
     diabetes: true, diabetes_type: 'type2', height: '172', weight: '86', blood_pressure: '148/92',
+    cholesterol: '228', hypertension_diagnosed: 'yes', cvd_history: 'no', heart_failure: 'no',
+    leg_circulation: 'no', anaemia: 'no', proteinuria: 'not_known',
   },
   healthy: {
     age: '34', gender: 'female', smoking: 'never', alcohol: 'never', family_history: false,
     diabetes: false, diabetes_type: '', height: '165', weight: '58', blood_pressure: '118/76',
+    cholesterol: '', hypertension_diagnosed: 'no', cvd_history: 'no', heart_failure: 'no',
+    leg_circulation: 'no', anaemia: 'no', proteinuria: 'no',
   },
 };
+
+const YES_NO_UNKNOWN = [['yes', 'Yes'], ['no', 'No'], ['not_known', 'Not known']];
+const HISTORY_QUESTIONS = [
+  ['hypertension_diagnosed', 'High blood pressure diagnosed or treated'],
+  ['cvd_history', 'Heart attack or stroke'],
+  ['heart_failure', 'Heart failure'],
+  ['leg_circulation', 'Circulation problems in the legs'],
+  ['anaemia', 'Anaemia'],
+  ['proteinuria', 'Protein in the urine'],
+];
 
 export function validateForm(f) {
   const errors = {};
@@ -54,6 +75,9 @@ export function validateForm(f) {
   }
   if (f.height !== '' && (Number(f.height) < 50 || Number(f.height) > 250)) errors.height = 'Height in cm (50-250)';
   if (f.weight !== '' && (Number(f.weight) < 2 || Number(f.weight) > 350)) errors.weight = 'Weight in kg (2-350)';
+  if (f.cholesterol !== '' && f.cholesterol != null && (Number(f.cholesterol) < 50 || Number(f.cholesterol) > 500)) {
+    errors.cholesterol = 'Total cholesterol in mg/dL (50-500)';
+  }
   return errors;
 }
 
@@ -224,6 +248,17 @@ function Form() {
                 {choice('alcohol', 'Alcohol', [['never', 'Never or rarely'], ['occasional', 'Occasional'], ['frequent', 'Regular']])}
               </section>
 
+              <section className="form-section" aria-labelledby="sec-history">
+                <h2 id="sec-history" className="form-section-title">Heart and kidney history</h2>
+                <p className="small muted section-note">
+                  These answers feed the kidney screen (SCORED). A previous heart attack or stroke means the
+                  10-year heart risk model does not apply. Choose &ldquo;Not known&rdquo; rather than guessing.
+                </p>
+                {HISTORY_QUESTIONS.map(([name, label]) => (
+                  <React.Fragment key={name}>{choice(name, label, YES_NO_UNKNOWN)}</React.Fragment>
+                ))}
+              </section>
+
               <section className="form-section" aria-labelledby="sec-measure">
                 <h2 id="sec-measure" className="form-section-title">Measurements <span className="muted small">optional</span></h2>
                 <div className="field-row">
@@ -242,7 +277,16 @@ function Form() {
                     <input id="weight" type="number" name="weight" className="input" value={formData.weight} onChange={handleChange} />
                     {fieldError('weight')}
                   </div>
+                  <div className="field field-narrow">
+                    <label className="field-label" htmlFor="cholesterol">Total cholesterol (mg/dL)</label>
+                    <input id="cholesterol" type="number" name="cholesterol" className="input" value={formData.cholesterol} onChange={handleChange} />
+                    {fieldError('cholesterol')}
+                  </div>
                 </div>
+                <p className="small muted">
+                  The heart risk needs blood pressure and either height and weight or total cholesterol.
+                  With cholesterol it also accounts for diabetes.
+                </p>
                 <p className="bmi" aria-live="polite">
                   {bmi ? <>Body mass index <strong>{bmi}</strong> <span className="muted">({bmiBand})</span></> : <span className="muted">Body mass index appears when height and weight are filled in.</span>}
                 </p>

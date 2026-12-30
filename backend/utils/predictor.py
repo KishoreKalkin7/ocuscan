@@ -11,10 +11,10 @@ purpose:
    evaluation script or dataset behind them in this repo, so it is shown as a
    research output and never drives triage.
 
-2. **Risk-factor burden index (rule-based)**: a transparent count of recorded
-   clinical risk factors (age, sex, blood pressure, diabetes, smoking, family
-   history, BMI, retinopathy) on a 0-100 scale, with every contributing factor
-   listed. It is not a 10-year risk and not an AI prediction.
+2. **Validated clinical scores** (diagnosis/systemic_risk.py): the WHO 2019
+   10-year cardiovascular risk model and the SCORED kidney questionnaire.
+   These are what the report shows as the heart and kidney results. They
+   replaced a hand-made risk-factor points index that had no published basis.
 
 The old code blended (1) into (2) as `raw * 2500` capped at 15 points, so
 the network added the same 15 points to every patient while the score was
@@ -35,6 +35,9 @@ import torchvision.transforms as transforms
 from PIL import Image
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.image import show_cam_on_image
+
+from diagnosis.systemic_risk import heart_risk as who_heart_risk, kidney_risk as scored_kidney_risk
+from utils.retinal_risk import RetinalRiskModels, form_to_inputs
 
 
 # ── Model Definition (must match the trained checkpoint) ─────────────
@@ -116,104 +119,38 @@ def compute_bmi(height_cm: Optional[float], weight_kg: Optional[float]) -> Optio
     return None
 
 
-def _burden_label(score: float) -> str:
-    return "LOW" if score < 25 else ("MEDIUM" if score < 50 else "HIGH")
-
-
-def risk_factor_burden(age: int, gender: str, blood_pressure: Optional[str], diabetes: bool,
-                       smoking: str, family_history: bool, bmi: Optional[float],
-                       dr_grade: Optional[int]) -> Dict[str, Dict]:
-    """
-    Count recorded risk factors into a 0-100 index per organ, listing each one.
-    Weights follow the direction of established risk factors but are NOT a
-    validated risk equation: no cholesterol, eGFR or albuminuria is collected.
-    """
-    sbp, dbp = parse_blood_pressure(blood_pressure)
-    sex = (gender or "").lower()
-    heart: List[Tuple[str, float]] = []
-    kidney: List[Tuple[str, float]] = []
-    missing = []
-
-    if age > 40:
-        heart.append((f"Age {age}", round(min(32.0, (age - 40) * 0.8), 1)))
-        kidney.append((f"Age {age}", round(min(24.0, (age - 40) * 0.6), 1)))
-    if sex == "male":
-        heart.append(("Male sex", 6.0))
-
+def measured_hypertension(sbp: Optional[int], dbp: Optional[int]) -> Optional[bool]:
+    """Office blood pressure of 140/90 or more."""
     if sbp is None:
-        missing.append("blood pressure")
-    elif sbp >= 160 or dbp >= 100:
-        heart.append((f"Blood pressure {sbp}/{dbp} (stage 2)", 20.0))
-        kidney.append((f"Blood pressure {sbp}/{dbp} (stage 2)", 18.0))
-    elif sbp >= 140 or dbp >= 90:
-        heart.append((f"Blood pressure {sbp}/{dbp} (stage 1)", 14.0))
-        kidney.append((f"Blood pressure {sbp}/{dbp} (stage 1)", 12.0))
-    elif sbp >= 130 or dbp >= 80:
-        heart.append((f"Blood pressure {sbp}/{dbp} (elevated)", 7.0))
-        kidney.append((f"Blood pressure {sbp}/{dbp} (elevated)", 6.0))
-
-    if diabetes:
-        heart.append(("Diabetes", 14.0))
-        kidney.append(("Diabetes", 20.0))
-    if smoking == "current":
-        heart.append(("Current smoker", 14.0))
-        kidney.append(("Current smoker", 8.0))
-    elif smoking == "former":
-        heart.append(("Former smoker", 5.0))
-        kidney.append(("Former smoker", 3.0))
-    if family_history:
-        heart.append(("Family history of early heart disease/stroke", 7.0))
-
-    if bmi is None:
-        missing.append("height/weight (BMI)")
-    elif bmi >= 30:
-        heart.append((f"BMI {bmi} (obese)", 6.0))
-        kidney.append((f"BMI {bmi} (obese)", 6.0))
-    elif bmi >= 25:
-        heart.append((f"BMI {bmi} (overweight)", 3.0))
-        kidney.append((f"BMI {bmi} (overweight)", 2.0))
-
-    if dr_grade is not None and dr_grade >= 2:
-        heart.append(("Retinopathy on photo (moderate or worse)", 10.0))
-        kidney.append(("Retinopathy on photo (moderate or worse)", 14.0))
-    elif dr_grade == 1:
-        heart.append(("Retinopathy on photo (microaneurysms)", 6.0))
-        kidney.append(("Retinopathy on photo (microaneurysms)", 8.0))
-
-    def pack(items, organ):
-        score = round(min(100.0, sum(p for _, p in items)), 1)
-        label = _burden_label(score)
-        advice = {
-            "heart": {
-                "LOW": "Few cardiovascular risk factors recorded.",
-                "MEDIUM": "Several cardiovascular risk factors recorded. Consider a formal cardiovascular "
-                          "risk assessment (e.g. WHO/ISH chart, which also needs cholesterol).",
-                "HIGH": "Multiple cardiovascular risk factors recorded. Arrange a formal cardiovascular "
-                        "risk assessment and risk-factor management.",
-            },
-            "kidney": {
-                "LOW": "Few kidney-disease risk factors recorded.",
-                "MEDIUM": "Several kidney-disease risk factors recorded. Consider kidney screening "
-                          "(eGFR and urine albumin-creatinine ratio).",
-                "HIGH": "Multiple kidney-disease risk factors recorded. Check eGFR and urine "
-                        "albumin-creatinine ratio.",
-            },
-        }[organ][label]
-        return {
-            "score": score,
-            "label": label,
-            "score_type": "risk_factor_burden",
-            "score_name": "Risk-factor burden index (rule-based, 0-100)",
-            "explanation": advice + " This index counts recorded risk factors; it is not a 10-year risk "
-                                    "and not an AI prediction.",
-            "factors": [{"factor": f, "points": p} for f, p in items],
-            "missing_inputs": list(missing),
-        }
-
-    return {"heart": pack(heart, "heart"), "kidney": pack(kidney, "kidney")}
+        return None
+    return sbp >= 140 or (dbp is not None and dbp >= 90)
 
 
-# ── Predictor ────────────────────────────────────────────────────────
+def combined_hypertension(diagnosed: Optional[bool], sbp: Optional[int], dbp: Optional[int]) -> Optional[bool]:
+    """High blood pressure if diagnosed/treated or measured 140/90+; unknown if neither is known."""
+    measured = measured_hypertension(sbp, dbp)
+    if diagnosed or measured:
+        return True
+    if diagnosed is False or measured is False:
+        return False
+    return None
+
+
+def clinical_scores(age, gender, blood_pressure, diabetes, smoking, height, weight, cholesterol=None,
+                    hypertension_diagnosed=None, cvd_history=None, heart_failure=None,
+                    leg_circulation=None, anaemia=None, proteinuria=None) -> Dict[str, dict]:
+    """WHO 10-year cardiovascular risk and SCORED kidney screen from the patient form."""
+    sbp, dbp = parse_blood_pressure(blood_pressure)
+    bmi = compute_bmi(height, weight)
+    hypertension = combined_hypertension(hypertension_diagnosed, sbp, dbp)
+    heart = who_heart_risk(age, gender, sbp, smoking, bmi, cholesterol, diabetes, cvd_history)
+    heart["score_type"] = "who_cvd_10yr_percent"
+    kidney = scored_kidney_risk(age, gender, hypertension, diabetes, anaemia, cvd_history, heart_failure,
+                                leg_circulation, proteinuria)
+    kidney["score_type"] = "scored_points"
+    return {"heart": heart, "kidney": kidney}
+
+
 class OcuScanPredictor:
     def __init__(self, model_path: str, config_path: str = None):
         config_path = config_path or os.path.join(os.path.dirname(model_path), "model_config.json")
@@ -223,6 +160,7 @@ class OcuScanPredictor:
         # hard-coded 380 px while the model was trained at 256 px; at 380 the
         # heart output even ranks the healthy sample above the DR sample.
         self.img_size = int(self.config["img_size"])
+        self.retinal_models = RetinalRiskModels()
         self.model_name = self.config.get("model_name", "efficientnet_b4")
 
         self.device = torch.device("cpu")
@@ -286,7 +224,11 @@ class OcuScanPredictor:
     def predict(self, left_bytes: bytes, right_bytes: bytes, age: int, gender: str,
                 blood_pressure: str = None, diabetes: bool = False, smoking: str = "never",
                 family_history: bool = False, height: float = None, weight: float = None,
-                dr_grade: int = None, explain: bool = True) -> dict:
+                dr_grade: int = None, explain: bool = True, cholesterol: float = None,
+                hypertension_diagnosed: Optional[bool] = None, cvd_history: Optional[bool] = None,
+                heart_failure: Optional[bool] = None, leg_circulation: Optional[bool] = None,
+                anaemia: Optional[bool] = None, proteinuria: Optional[bool] = None,
+                alcohol: Optional[str] = None) -> dict:
         left_t, left_disp = self.preprocess(left_bytes)
         right_t, right_disp = self.preprocess(right_bytes)
         meta, sex_used = self.encode_metadata(age, gender)
@@ -299,9 +241,9 @@ class OcuScanPredictor:
                 left_feat.expand(n, -1), right_feat.expand(n, -1), meta)
         heart_p, kidney_p = float(heart.mean()), float(kidney.mean())
 
-        bmi = compute_bmi(height, weight)
-        burden = risk_factor_burden(age, gender, blood_pressure, diabetes, smoking,
-                                    family_history, bmi, dr_grade)
+        scores = clinical_scores(age, gender, blood_pressure, diabetes, smoking, height, weight,
+                                 cholesterol, hypertension_diagnosed, cvd_history, heart_failure,
+                                 leg_circulation, anaemia, proteinuria)
 
         model_note = (
             "Raw output of the dual-eye neural network. It is uncalibrated (not a probability "
@@ -309,9 +251,18 @@ class OcuScanPredictor:
         )
         inputs_used = ["left fundus photo", "right fundus photo", "age", f"sex ({sex_used})"]
 
+        # Retinal models trained on real outcomes (only those that passed their
+        # added-value test are loaded; none ship with the app yet).
+        sbp, dbp = parse_blood_pressure(blood_pressure)
+        inputs = form_to_inputs(age, gender, smoking, alcohol, compute_bmi(height, weight),
+                                combined_hypertension(hypertension_diagnosed, sbp, dbp))
+        embedding = ((left_feat + right_feat) / 2).cpu().numpy()
+        retinal = self.retinal_models.predict(embedding, inputs) if self.retinal_models.models else {}
+
         result = {}
         for task, prob, other in (("heart", heart_p, "kidney"), ("kidney", kidney_p, "heart")):
-            entry = dict(burden[task])
+            entry = dict(scores[task])
+            entry["retinal_models"] = retinal.get(task, [])
             entry["model_output"] = {
                 "value": round(prob, 4),
                 "percent": round(prob * 100, 2),
@@ -331,5 +282,6 @@ class OcuScanPredictor:
             "reported_metrics": {k: v for k, v in self.config.items() if k.endswith("_auc")},
             "metrics_verified": bool(self.config.get("metrics_verified", False)),
             "metrics_note": self.config.get("metrics_note"),
+            "validated_retinal_models": [b["target"] for b in self.retinal_models.models],
         }
         return result

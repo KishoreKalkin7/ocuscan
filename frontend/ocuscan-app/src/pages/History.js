@@ -171,7 +171,7 @@ function History() {
                   <th scope="col">Result</th>
                   <th scope="col">Diabetic retinopathy</th>
                   <th scope="col">Glaucoma</th>
-                  <th scope="col">Risk factors, heart and kidney</th>
+                  <th scope="col">10-year heart risk, kidney screen</th>
                   <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -190,10 +190,9 @@ function History() {
                     <td className="small">{r.dr_grade == null ? 'Not gradable' : `Grade ${r.dr_grade}${r.dr_stage_name ? `, ${r.dr_stage_name}` : ''}`}</td>
                     <td className="small"><span className={`tone tone-${glTone(r.glaucoma_category)}`}>{r.glaucoma_category || 'Not assessed'}</span></td>
                     <td className="small">
-                      {r.heart_risk_score != null ? Math.round(r.heart_risk_score) : 'n/a'}
-                      {' and '}
-                      {r.kidney_risk_score != null ? Math.round(r.kidney_risk_score) : 'n/a'}
-                      <span className="muted"> of 100</span>
+                      {r.heart_risk_score != null ? `${r.heart_risk_score}% heart` : 'heart n/a'}
+                      <span className="muted">, </span>
+                      {r.kidney_risk_score != null ? `SCORED ${Math.round(r.kidney_risk_score)}` : 'SCORED n/a'}
                     </td>
                     <td className="record-actions">
                       <button

@@ -87,6 +87,9 @@ function buildFormData(eyes, form) {
   if (form.height) formData.append('height', form.height);
   if (form.weight) formData.append('weight', form.weight);
   if (form.blood_pressure) formData.append('blood_pressure', form.blood_pressure);
+  if (form.cholesterol) formData.append('cholesterol', form.cholesterol);
+  ['hypertension_diagnosed', 'cvd_history', 'heart_failure', 'leg_circulation', 'anaemia', 'proteinuria']
+    .forEach((k) => { if (form[k] === 'yes' || form[k] === 'no') formData.append(k, form[k]); });
   return formData;
 }
 

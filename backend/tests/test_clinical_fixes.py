@@ -258,15 +258,17 @@ def test_api_systemic_risk_is_labelled_and_does_not_escalate_alone(client):
               age=70, gender="male", diabetes="true", diabetes_type="type2", smoking="current",
               family_history="true", blood_pressure="165/100", height="170", weight="95")
     j = r.json()
-    assert j["systemic_risk"]["heart_risk"]["label"] == "HIGH"
-    assert j["systemic_risk"]["heart_risk"]["score_type"] == "risk_factor_burden"
-    assert j["systemic_risk"]["heart_risk"]["model_output"]["calibrated"] is False
+    heart = j["systemic_risk"]["heart_risk"]
+    assert heart["label"] == "HIGH" and heart["percent"] >= 20
+    assert heart["score_type"] == "who_cvd_10yr_percent" and heart["method"].startswith("WHO 2019")
+    assert heart["model_output"]["calibrated"] is False
+    kidney = j["systemic_risk"]["kidney_risk"]
+    assert kidney["score_type"] == "scored_points" and kidney["positive"]  # age 4 + BP 1 + diabetes 1
     assert j["triage_summary"]["badge"] == "MODERATE"
     assert j["visual_layers"]["gradcam_heart_right"].startswith("data:image/png;base64,")
     assert j["systemic_risk"]["model_info"]["metrics_verified"] is False
     text = json.dumps(j["systemic_risk"]).lower()
     assert "accuracy" not in text
-    assert "10-year" not in text.replace("not a 10-year risk", "")
 
 
 def test_api_dr_sample_diabetic(client):

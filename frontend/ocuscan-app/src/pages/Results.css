@@ -306,22 +306,69 @@
   margin-left: 14px;
 }
 
-.risk-bar {
-  display: flex;
+.risk-unit {
+  font-family: var(--font-chart);
+  font-size: 34px;
+  line-height: 1;
+}
+
+.risk-na {
+  font-size: var(--t-lg);
+}
+
+/* WHO bands: five segments, the patient's band labelled */
+.risk-scale {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
   gap: 2px;
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+
+.risk-scale span {
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  white-space: nowrap;
+  opacity: 0.28;
+}
+
+.risk-scale span[data-here] {
+  opacity: 1;
+}
+
+.risk-scale [data-band='0'] { background: var(--pass); }
+.risk-scale [data-band='1'] { background: #6f8f3a; }
+.risk-scale [data-band='2'] { background: var(--monitor-fill); color: var(--ink); }
+.risk-scale [data-band='3'] { background: #c8612b; }
+.risk-scale [data-band='4'] { background: var(--refer); }
+
+/* SCORED: 12 cells, threshold after the fourth */
+.scored-bar {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3px;
+}
+
+.scored-bar span {
   height: 14px;
-}
-
-.risk-bar span {
-  background: var(--ink);
   border-radius: 2px;
-  min-width: 6px;
-  transition: opacity 0.15s var(--ease);
-  cursor: default;
+  background: var(--paper-sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
-.risk-bar span:nth-child(even) {
-  background: var(--ink-soft);
+.scored-bar span[data-on] {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.scored-bar span[data-maybe] {
+  background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px);
+}
+
+.scored-bar span[data-threshold] {
+  box-shadow: inset 0 0 0 1px var(--line), 3px 0 0 -1px var(--refer);
 }
 
 .risk-factors {
@@ -332,13 +379,23 @@
 }
 
 .risk-factors li {
-  padding: 5px 6px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 2px;
   border-bottom: 1px solid var(--line);
-  transition: background 0.15s var(--ease);
 }
 
-.risk-factors li[data-hover] {
-  background: var(--paper-sunk);
+.risk-factors li[data-state='yes'] span:last-child {
+  font-weight: 700;
+}
+
+.risk-factors li[data-state='unknown'] {
+  color: var(--monitor);
+}
+
+.risk-factors li[data-state='no'] {
+  color: var(--ink-soft);
 }
 
 .risk-missing {
@@ -447,4 +504,15 @@
   .verdict-text {
     font-size: 48px;
   }
+}
+
+.retinal-models {
+  border-top: 1px solid var(--ink);
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.retinal-models h4 {
+  font-size: var(--t-sm);
 }

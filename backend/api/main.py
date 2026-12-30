@@ -99,7 +99,7 @@ def root():
         "status": "online",
         "intended_use": INTENDED_USE,
         "capabilities": [
-            "Cardio-renal risk-factor burden (rule-based) with dual-eye EfficientNet-B4 research output (uncalibrated)",
+            "10-year cardiovascular risk (WHO 2019 model) and kidney disease screen (SCORED), with the dual-eye network's research output shown separately (uncalibrated)",
             "Diabetic retinopathy grading on the International Clinical DR scale (ICDR 0-4) from detected lesions",
             "Glaucoma suspect flag from vertical cup-to-disc ratio and ISNT rule",
             "Hypertensive retinopathy signs: measured artery/vein ratio and lesion pattern (partial Keith-Wagener-Barker)",
@@ -196,15 +196,24 @@ def analyse_scan(req: Dict[str, Any], progress: Optional[Progress] = None) -> Di
     with _predictor_lock:
         ai_res = predictor.predict(left_bytes, right_bytes, req["age"], req["gender"], req.get("blood_pressure"),
                                    req["diabetes"], req["smoking"], req["family_history"], req.get("height"),
-                                   req.get("weight"), dr_res.get("dr_grade"))
+                                   req.get("weight"), dr_res.get("dr_grade"),
+                                   cholesterol=req.get("cholesterol"),
+                                   hypertension_diagnosed=req.get("hypertension_diagnosed"),
+                                   cvd_history=req.get("cvd_history"), heart_failure=req.get("heart_failure"),
+                                   leg_circulation=req.get("leg_circulation"), anaemia=req.get("anaemia"),
+                                   proteinuria=req.get("proteinuria"), alcohol=req.get("alcohol"))
 
     # 4. Overall triage: highest numeric urgency across specialties and eyes
     #    (0 routine, 1 monitor/review, 2 refer, 3 urgent, 4 emergency).
     #    A high risk-factor burden calls for a risk assessment (refer); the
     #    uncalibrated network output never drives triage.
     step("report")
-    systemic_level = 2 if (ai_res["heart_risk"]["label"] == "HIGH" or
-                           ai_res["kidney_risk"]["label"] == "HIGH") else 0
+    # WHO 10-year CVD risk of 20% or more (or known CVD) calls for risk
+    # management (refer); 10-20% for review. A positive SCORED screen calls
+    # for a kidney function blood test (review).
+    heart_lbl = ai_res["heart_risk"].get("label")
+    systemic_level = max(2 if heart_lbl == "HIGH" else 1 if heart_lbl == "MEDIUM" else 0,
+                         1 if ai_res["kidney_risk"].get("positive") else 0)
     level = max(dr_res.get("urgency_level", 0), glaucoma_res.get("urgency_level", 0),
                 htn_res.get("urgency_level", 0), systemic_level)
     overall_triage, triage_badge = {
@@ -282,6 +291,9 @@ def analyse_scan(req: Dict[str, Any], progress: Optional[Progress] = None) -> Di
             "analysed_eyes": ["left", "right"],
             "is_demo": is_demo,
             "image_sha256": hashes,
+            "cholesterol_mg_dl": req.get("cholesterol"),
+            "history": {k: req.get(k) for k in ("hypertension_diagnosed", "cvd_history", "heart_failure",
+                                                 "leg_circulation", "anaemia", "proteinuria")},
         }
     }
 
@@ -299,12 +311,31 @@ def _busy(e: QueueFull) -> JSONResponse:
                         content={"error": f"Server busy: {e}"})
 
 
+def _tri(value: Optional[str]) -> Optional[bool]:
+    """Yes / no / not known form answer."""
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    if v in ("yes", "true", "1"):
+        return True
+    if v in ("no", "false", "0"):
+        return False
+    return None
+
+
 def _scan_fields(age, gender, smoking, alcohol, family_history, diabetes, height, weight,
-                 blood_pressure, diabetes_type, patient_id, is_demo) -> Dict[str, Any]:
+                 blood_pressure, diabetes_type, patient_id, is_demo, cholesterol=None,
+                 hypertension_diagnosed=None, cvd_history=None, heart_failure=None,
+                 leg_circulation=None, anaemia=None, proteinuria=None) -> Dict[str, Any]:
+    if cholesterol is not None and not 50 <= cholesterol <= 500:
+        raise AnalysisError(422, "Total cholesterol must be in mg/dL (50 to 500).")
     return {"age": age, "gender": gender, "smoking": smoking, "alcohol": alcohol,
             "family_history": family_history, "diabetes": diabetes, "height": height, "weight": weight,
             "blood_pressure": blood_pressure, "diabetes_type": diabetes_type, "patient_id": patient_id,
-            "is_demo": is_demo}
+            "is_demo": is_demo, "cholesterol": cholesterol,
+            "hypertension_diagnosed": _tri(hypertension_diagnosed), "cvd_history": _tri(cvd_history),
+            "heart_failure": _tri(heart_failure), "leg_circulation": _tri(leg_circulation),
+            "anaemia": _tri(anaemia), "proteinuria": _tri(proteinuria)}
 
 
 @app.post("/predict")
@@ -323,11 +354,22 @@ async def predict(
     diabetes_type: str = Form("unknown"),
     patient_id: str = Form(None),
     is_demo: bool = Form(False),
+    cholesterol: float = Form(None),
+    hypertension_diagnosed: str = Form(None),
+    cvd_history: str = Form(None),
+    heart_failure: str = Form(None),
+    leg_circulation: str = Form(None),
+    anaemia: str = Form(None),
+    proteinuria: str = Form(None),
 ):
     """Analyse a scan and wait for the result. For progress, use POST /analyses."""
-    req = await _read_scan_request(left_eye, right_eye, _scan_fields(
-        age, gender, smoking, alcohol, family_history, diabetes, height, weight,
-        blood_pressure, diabetes_type, patient_id, is_demo))
+    try:
+        req = await _read_scan_request(left_eye, right_eye, _scan_fields(
+            age, gender, smoking, alcohol, family_history, diabetes, height, weight,
+            blood_pressure, diabetes_type, patient_id, is_demo, cholesterol, hypertension_diagnosed,
+            cvd_history, heart_failure, leg_circulation, anaemia, proteinuria))
+    except AnalysisError as e:
+        return JSONResponse(status_code=e.status, content={"error": e.message})
     try:
         fut = scan_queue.run(lambda: analyse_scan(req))
     except QueueFull as e:
@@ -358,11 +400,22 @@ async def start_analysis(
     diabetes_type: str = Form("unknown"),
     patient_id: str = Form(None),
     is_demo: bool = Form(False),
+    cholesterol: float = Form(None),
+    hypertension_diagnosed: str = Form(None),
+    cvd_history: str = Form(None),
+    heart_failure: str = Form(None),
+    leg_circulation: str = Form(None),
+    anaemia: str = Form(None),
+    proteinuria: str = Form(None),
 ):
     """Queue a scan; poll GET /analyses/{job_id} for real progress and the result."""
-    req = await _read_scan_request(left_eye, right_eye, _scan_fields(
-        age, gender, smoking, alcohol, family_history, diabetes, height, weight,
-        blood_pressure, diabetes_type, patient_id, is_demo))
+    try:
+        req = await _read_scan_request(left_eye, right_eye, _scan_fields(
+            age, gender, smoking, alcohol, family_history, diabetes, height, weight,
+            blood_pressure, diabetes_type, patient_id, is_demo, cholesterol, hypertension_diagnosed,
+            cvd_history, heart_failure, leg_circulation, anaemia, proteinuria))
+    except AnalysisError as e:
+        return JSONResponse(status_code=e.status, content={"error": e.message})
     try:
         job_id = scan_queue.submit(lambda progress: analyse_scan(req, progress))
     except QueueFull as e:

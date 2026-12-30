@@ -115,3 +115,19 @@ test('sample photos are sent as a demo scan', async () => {
   expect(startAnalysis).toHaveBeenCalled();
   expect(startAnalysis.mock.calls[0][0].get('is_demo')).toBe('true');
 });
+
+test('history answers and cholesterol are sent; "not known" is left out', async () => {
+  await saveForm({
+    age: 61, gender: 'female', smoking: 'never', alcohol: 'never', family_history: false, diabetes: false,
+    cholesterol: '212', cvd_history: 'no', proteinuria: 'not_known', anaemia: 'yes',
+  });
+  startAnalysis.mockResolvedValue({ job_id: 'j4' });
+  getAnalysisStatus.mockResolvedValue({ status: 'running', steps: steps([]), progress: 0 });
+  renderAt();
+  await tick();
+  const sent = startAnalysis.mock.calls[0][0];
+  expect(sent.get('cholesterol')).toBe('212');
+  expect(sent.get('cvd_history')).toBe('no');
+  expect(sent.get('anaemia')).toBe('yes');
+  expect(sent.has('proteinuria')).toBe(false);
+});
